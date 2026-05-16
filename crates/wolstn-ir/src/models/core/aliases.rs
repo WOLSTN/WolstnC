@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::de::deserialize_nullable_vec;
+use crate::models::de::deserialize_nullable_vec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TypeAlias {

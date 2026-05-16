@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use super::de::deserialize_nullable_vec;
-use super::types::Property;
+use crate::models::core::types::Property;
+use crate::models::de::deserialize_nullable_vec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Class {
@@ -36,9 +36,9 @@ pub struct Interface {
     #[serde(default, deserialize_with = "deserialize_nullable_vec", skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<Method>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec", skip_serializing_if = "Vec::is_empty")]
-    pub call_sigs: Vec<super::types::SigRef>,
+    pub call_sigs: Vec<crate::models::core::types::SigRef>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec", skip_serializing_if = "Vec::is_empty")]
-    pub construct_sigs: Vec<super::types::SigRef>,
+    pub construct_sigs: Vec<crate::models::core::types::SigRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,7 +48,7 @@ pub struct Method {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub return_type: Option<String>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec", skip_serializing_if = "Vec::is_empty")]
-    pub parameters: Vec<super::signatures::Param>,
+    pub parameters: Vec<crate::models::metadata::signatures::Param>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec", skip_serializing_if = "Vec::is_empty")]
     pub type_params: Vec<String>,
     #[serde(default)]

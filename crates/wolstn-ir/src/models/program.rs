@@ -1,38 +1,38 @@
 use serde::{Deserialize, Serialize};
 
-use super::de::deserialize_nullable_vec;
+use crate::models::de::deserialize_nullable_vec;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Program {
     pub version: u32,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub files: Vec<super::file::File>,
+    pub files: Vec<crate::models::metadata::file::File>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub types: Vec<super::types::Type>,
+    pub types: Vec<crate::models::core::types::Type>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub symbols: Vec<super::symbols::Symbol>,
+    pub symbols: Vec<crate::models::metadata::symbols::Symbol>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub signatures: Vec<super::signatures::Signature>,
+    pub signatures: Vec<crate::models::metadata::signatures::Signature>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub globals: Vec<super::symbols::Global>,
+    pub globals: Vec<crate::models::metadata::symbols::Global>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub classes: Vec<super::classes::Class>,
+    pub classes: Vec<crate::models::structure::classes::Class>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub interfaces: Vec<super::classes::Interface>,
+    pub interfaces: Vec<crate::models::structure::classes::Interface>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub enums: Vec<super::enums::Enum>,
+    pub enums: Vec<crate::models::core::enums::Enum>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub type_aliases: Vec<super::aliases::TypeAlias>,
+    pub type_aliases: Vec<crate::models::core::aliases::TypeAlias>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub namespaces: Vec<super::namespaces::Namespace>,
+    pub namespaces: Vec<crate::models::structure::namespaces::Namespace>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub imports: Vec<super::imports::Import>,
+    pub imports: Vec<crate::models::metadata::imports::Import>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub exports: Vec<super::imports::Export>,
+    pub exports: Vec<crate::models::metadata::imports::Export>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub functions: Vec<super::functions::Function>,
+    pub functions: Vec<crate::models::structure::functions::Function>,
     #[serde(default, deserialize_with = "deserialize_nullable_vec")]
-    pub variables: Vec<super::variables::Variable>,
+    pub variables: Vec<crate::models::structure::variables::Variable>,
 }
 
 impl Program {

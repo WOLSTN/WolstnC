@@ -1,13 +1,5 @@
-pub mod aliases;
-pub mod classes;
+pub mod core;
 pub mod de;
-pub mod enums;
-pub mod file;
-pub mod functions;
-pub mod imports;
-pub mod namespaces;
+pub mod metadata;
 pub mod program;
-pub mod signatures;
-pub mod symbols;
-pub mod types;
-pub mod variables;
+pub mod structure;

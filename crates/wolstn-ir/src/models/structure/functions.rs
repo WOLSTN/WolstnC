@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-use super::de::deserialize_nullable_vec;
-use super::signatures::Param;
+use crate::models::de::deserialize_nullable_vec;
+use crate::models::metadata::signatures::Param;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Function {
