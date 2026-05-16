@@ -1,0 +1,20 @@
+[package]
+name = "wolstn"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "wolstnc"
+path = "src/main.rs"
+
+[dependencies]
+wolstn-ir = { path = "../wolstn-ir" }
+wolstn-codegen = { path = "../wolstn-codegen" }
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
