@@ -3,8 +3,8 @@ use tracing::error;
 
 mod cmd;
 
-use cmd::cli::Args;
-use cmd::driver::Driver;
+use cmd::engine::driver::Driver;
+use cmd::parser::cli::Args;
 
 fn main() {
     let args = Args::parse();

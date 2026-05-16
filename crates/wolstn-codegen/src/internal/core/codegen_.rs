@@ -3,7 +3,7 @@ use std::path::Path;
 use tracing::info;
 use wolstn_ir::Program;
 
-use crate::internal::options::CodegenOptions;
+use crate::internal::config::options::CodegenOptions;
 
 pub struct Codegen {
     #[allow(dead_code)]
