@@ -3,7 +3,7 @@ use tracing::info;
 use wolstn_codegen::{Codegen, CodegenOptions};
 use wolstn_ir::Program;
 
-use crate::Args;
+use crate::cmd::parser::cli::Args;
 
 pub struct Driver {
     args: Args,
