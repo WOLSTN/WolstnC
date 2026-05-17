@@ -4,7 +4,7 @@ use cranelift::prelude::{
 };
 use cranelift_module::{Module, DataDescription, Linkage};
 use cranelift_object::ObjectModule;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wolstn_ir::{BasicBlock, Function as IrFunction, Instr};
 
 use crate::internal::backend::types::map_type;
@@ -14,10 +14,12 @@ pub struct FunctionLowerer<'a> {
     module: &'a mut ObjectModule,
     std_decls: &'a StdDecls,
     string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
+    wolstn_imports: &'a HashSet<String>,
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
     prop_names: HashMap<String, String>,
     ident_names: HashMap<String, String>,
+    stdlib_props: HashSet<String>,
     has_terminator: bool,
 }
 
@@ -26,15 +28,18 @@ impl<'a> FunctionLowerer<'a> {
         module: &'a mut ObjectModule,
         std_decls: &'a StdDecls,
         string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
+        wolstn_imports: &'a HashSet<String>,
     ) -> Self {
         Self {
             module,
             std_decls,
             string_literals,
+            wolstn_imports,
             blocks: HashMap::new(),
             values: HashMap::new(),
             prop_names: HashMap::new(),
             ident_names: HashMap::new(),
+            stdlib_props: HashSet::new(),
             has_terminator: false,
         }
     }
@@ -113,6 +118,15 @@ impl<'a> FunctionLowerer<'a> {
             .unwrap_or("");
         
         self.prop_names.insert(instr.id.clone(), prop_name.to_string());
+        
+        if let Some(obj_id) = instr.operands.first() {
+            if let Some(ident_name) = self.ident_names.get(obj_id) {
+                if self.wolstn_imports.contains(ident_name) {
+                    self.stdlib_props.insert(instr.id.clone());
+                    tracing::debug!("prop {} is from wolstn import: {}", instr.id, ident_name);
+                }
+            }
+        }
         
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
@@ -305,89 +319,95 @@ impl<'a> FunctionLowerer<'a> {
 
         let callee_id = &instr.operands[0];
         
-        if let Some(prop_name) = self.prop_names.get(callee_id) {
-            match prop_name.as_str() {
-                "log" => {
-                    if instr.operands.len() > 1 {
-                        if let Some(console_log_id) = self.std_decls.console_log {
-                            let arg_id = &instr.operands[1];
-                            if let Some(&arg_ptr) = self.values.get(arg_id) {
-                                let ptr = builder.ins().load(
-                                    types::I64,
-                                    cranelift::prelude::MemFlags::trusted(),
-                                    arg_ptr,
-                                    0,
-                                );
-                                let len = builder.ins().load(
-                                    types::I64,
-                                    cranelift::prelude::MemFlags::trusted(),
-                                    arg_ptr,
-                                    8,
-                                );
-                                
-                                let func_ref = self.module.declare_func_in_func(
-                                    console_log_id,
-                                    builder.func,
-                                );
-                                
-                                builder.ins().call(func_ref, &[ptr, len]);
-                                tracing::debug!("call: wolstn_std_console_log");
-                            }
-                        } else {
-                            tracing::warn!("console.log called but stdlib not available for this target");
-                        }
-                    }
-                }
-                "error" => {
-                    if instr.operands.len() > 1 {
-                        if let Some(console_error_id) = self.std_decls.console_error {
-                            let arg_id = &instr.operands[1];
-                            if let Some(&arg_ptr) = self.values.get(arg_id) {
-                                let ptr = builder.ins().load(
-                                    types::I64,
-                                    cranelift::prelude::MemFlags::trusted(),
-                                    arg_ptr,
-                                    0,
-                                );
-                                let len = builder.ins().load(
-                                    types::I64,
-                                    cranelift::prelude::MemFlags::trusted(),
-                                    arg_ptr,
-                                    8,
-                                );
-                                
-                                let func_ref = self.module.declare_func_in_func(
-                                    console_error_id,
-                                    builder.func,
-                                );
-                                
-                                builder.ins().call(func_ref, &[ptr, len]);
-                                tracing::debug!("call: wolstn_std_console_error");
+        if self.stdlib_props.contains(callee_id) {
+            if let Some(prop_name) = self.prop_names.get(callee_id) {
+                match prop_name.as_str() {
+                    "log" => {
+                        if instr.operands.len() > 1 {
+                            if let Some(console_log_id) = self.std_decls.console_log {
+                                let arg_id = &instr.operands[1];
+                                if let Some(&arg_ptr) = self.values.get(arg_id) {
+                                    let ptr = builder.ins().load(
+                                        types::I64,
+                                        cranelift::prelude::MemFlags::trusted(),
+                                        arg_ptr,
+                                        0,
+                                    );
+                                    let len = builder.ins().load(
+                                        types::I64,
+                                        cranelift::prelude::MemFlags::trusted(),
+                                        arg_ptr,
+                                        8,
+                                    );
+                                    
+                                    let func_ref = self.module.declare_func_in_func(
+                                        console_log_id,
+                                        builder.func,
+                                    );
+                                    
+                                    builder.ins().call(func_ref, &[ptr, len]);
+                                    tracing::debug!("call: wolstn_std_console_log");
+                                }
+                            } else {
+                                tracing::warn!("console.log called but stdlib not available for this target");
                             }
                         }
                     }
-                }
-                "exit" => {
-                    if instr.operands.len() > 1 {
-                        if let Some(process_exit_id) = self.std_decls.process_exit {
-                            let arg_id = &instr.operands[1];
-                            if let Some(&code) = self.values.get(arg_id) {
-                                let code_i32 = builder.ins().ireduce(types::I32, code);
-                                
-                                let func_ref = self.module.declare_func_in_func(
-                                    process_exit_id,
-                                    builder.func,
-                                );
-                                
-                                builder.ins().call(func_ref, &[code_i32]);
-                                tracing::debug!("call: wolstn_std_process_exit");
+                    "error" => {
+                        if instr.operands.len() > 1 {
+                            if let Some(console_error_id) = self.std_decls.console_error {
+                                let arg_id = &instr.operands[1];
+                                if let Some(&arg_ptr) = self.values.get(arg_id) {
+                                    let ptr = builder.ins().load(
+                                        types::I64,
+                                        cranelift::prelude::MemFlags::trusted(),
+                                        arg_ptr,
+                                        0,
+                                    );
+                                    let len = builder.ins().load(
+                                        types::I64,
+                                        cranelift::prelude::MemFlags::trusted(),
+                                        arg_ptr,
+                                        8,
+                                    );
+                                    
+                                    let func_ref = self.module.declare_func_in_func(
+                                        console_error_id,
+                                        builder.func,
+                                    );
+                                    
+                                    builder.ins().call(func_ref, &[ptr, len]);
+                                    tracing::debug!("call: wolstn_std_console_error");
+                                }
                             }
                         }
                     }
+                    "exit" => {
+                        if instr.operands.len() > 1 {
+                            if let Some(process_exit_id) = self.std_decls.process_exit {
+                                let arg_id = &instr.operands[1];
+                                if let Some(&code) = self.values.get(arg_id) {
+                                    let code_i32 = builder.ins().ireduce(types::I32, code);
+                                    
+                                    let func_ref = self.module.declare_func_in_func(
+                                        process_exit_id,
+                                        builder.func,
+                                    );
+                                    
+                                    builder.ins().call(func_ref, &[code_i32]);
+                                    tracing::debug!("call: wolstn_std_process_exit");
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        tracing::warn!("unhandled stdlib function: {}", prop_name);
+                    }
                 }
-                _ => {
-                    tracing::warn!("unhandled stdlib function: {}", prop_name);
-                }
+            }
+        } else {
+            if let Some(prop_name) = self.prop_names.get(callee_id) {
+                tracing::debug!("call to {} is NOT from wolstn import, skipping stdlib call", prop_name);
             }
         }
         

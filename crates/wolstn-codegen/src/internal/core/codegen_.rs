@@ -3,7 +3,7 @@ use cranelift::codegen::ir::{Function, UserFuncName};
 use cranelift::prelude::*;
 use cranelift_module::{Module, Linkage};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use tracing::info;
@@ -82,10 +82,12 @@ impl Codegen {
         };
 
         let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
+        
+        let wolstn_imports = self.collect_wolstn_imports(program);
 
         for func in &program.functions {
             if func.body.is_some() {
-                self.compile_function(&mut module, func, &std_decls, &mut string_literals)?;
+                self.compile_function(&mut module, func, &std_decls, &mut string_literals, &wolstn_imports)?;
             }
         }
 
@@ -96,6 +98,21 @@ impl Codegen {
 
         info!("codegen: wrote object file to {}", output_path.display());
         Ok(())
+    }
+
+    fn collect_wolstn_imports(&self, program: &Program) -> HashSet<String> {
+        let mut imports = HashSet::new();
+        
+        for import in &program.imports {
+            if import.module_path == "wolstn" {
+                for spec in &import.specifiers {
+                    imports.insert(spec.name.clone());
+                    info!("wolstn import: {}", spec.name);
+                }
+            }
+        }
+        
+        imports
     }
 
     fn declare_stdlib(&self, module: &mut ObjectModule) -> Result<StdDecls> {
@@ -143,6 +160,7 @@ impl Codegen {
         func: &wolstn_ir::Function,
         std_decls: &StdDecls,
         string_literals: &mut HashMap<String, cranelift_module::DataId>,
+        wolstn_imports: &HashSet<String>,
     ) -> Result<()> {
         let sig = create_signature(
             &func.parameters
@@ -166,7 +184,7 @@ impl Codegen {
             builder.switch_to_block(entry_block);
             builder.seal_block(entry_block);
 
-            FunctionLowerer::new(module, std_decls, string_literals).lower(&mut builder, func)?;
+            FunctionLowerer::new(module, std_decls, string_literals, wolstn_imports).lower(&mut builder, func)?;
 
             builder.finalize();
         }
