@@ -6,4 +6,8 @@ license.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[features]
+default = []
+std = []
+
 [dependencies]

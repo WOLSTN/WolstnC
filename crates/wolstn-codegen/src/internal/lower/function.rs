@@ -307,28 +307,32 @@ impl<'a> FunctionLowerer<'a> {
         
         if let Some(prop_name) = self.prop_names.get(callee_id) {
             if prop_name == "log" && instr.operands.len() > 1 {
-                let arg_id = &instr.operands[1];
-                if let Some(&arg_ptr) = self.values.get(arg_id) {
-                    let ptr = builder.ins().load(
-                        types::I64,
-                        cranelift::prelude::MemFlags::trusted(),
-                        arg_ptr,
-                        0,
-                    );
-                    let len = builder.ins().load(
-                        types::I64,
-                        cranelift::prelude::MemFlags::trusted(),
-                        arg_ptr,
-                        8,
-                    );
-                    
-                    let func_ref = self.module.declare_func_in_func(
-                        self.rt_decls.console_log,
-                        builder.func,
-                    );
-                    
-                    builder.ins().call(func_ref, &[ptr, len]);
-                    tracing::debug!("call: console.log with arg {:?}", arg_ptr);
+                if let Some(console_log_id) = self.rt_decls.console_log {
+                    let arg_id = &instr.operands[1];
+                    if let Some(&arg_ptr) = self.values.get(arg_id) {
+                        let ptr = builder.ins().load(
+                            types::I64,
+                            cranelift::prelude::MemFlags::trusted(),
+                            arg_ptr,
+                            0,
+                        );
+                        let len = builder.ins().load(
+                            types::I64,
+                            cranelift::prelude::MemFlags::trusted(),
+                            arg_ptr,
+                            8,
+                        );
+                        
+                        let func_ref = self.module.declare_func_in_func(
+                            console_log_id,
+                            builder.func,
+                        );
+                        
+                        builder.ins().call(func_ref, &[ptr, len]);
+                        tracing::debug!("call: console.log with arg {:?}", arg_ptr);
+                    }
+                } else {
+                    tracing::warn!("console.log called but runtime not available for this target");
                 }
             }
         }

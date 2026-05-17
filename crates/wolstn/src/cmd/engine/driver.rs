@@ -1,7 +1,7 @@
 use anyhow::Result;
 use std::path::PathBuf;
 use tracing::info;
-use wolstn_codegen::{Codegen, CodegenOptions};
+use wolstn_codegen::{Codegen, CodegenOptions, OptLevel, Target};
 use wolstn_ir::Program;
 
 use crate::cmd::parser::cli::Args;
@@ -16,6 +16,11 @@ impl Driver {
     }
 
     pub fn run(&self) -> Result<()> {
+        if self.args.list_targets {
+            crate::cmd::parser::cli::list_targets();
+            return Ok(());
+        }
+
         info!("wolstnc v0.1.0");
 
         let input = self
@@ -38,16 +43,25 @@ impl Driver {
         );
 
         let output = self.args.output.clone().unwrap_or_else(|| {
-            let stem = input.file_stem()
+            let stem = input
+                .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("output");
             PathBuf::from(format!("{}.o", stem))
         });
 
+        let target = self.args.parse_target().map_err(|e| anyhow::anyhow!("{}", e))?;
+        let opt_level = self.args.parse_opt_level().map_err(|e| anyhow::anyhow!("{}", e))?;
+
+        info!("target: {}", target);
+        info!("optimization: {:?}", opt_level);
+
         let opts = CodegenOptions {
+            target,
+            opt_level,
             output_path: Some(output.clone()),
-            ..Default::default()
         };
+
         let codegen = Codegen::new(opts);
         codegen.compile(&program, &output)?;
 
