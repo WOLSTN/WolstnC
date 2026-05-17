@@ -6,6 +6,7 @@ members = [
     "crates/wolstn-rt",
     "crates/wolstn-core",
     "crates/wolstn-std",
+    "crates/wolstn-module",
     "crates/wolstn",
 ]
 

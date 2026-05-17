@@ -2,44 +2,47 @@ use anyhow::Result;
 use cranelift::prelude::{
     types, Block, FunctionBuilder, InstBuilder, IntCC, Value,
 };
-use cranelift_module::{Module, DataDescription, Linkage};
+use cranelift_module::{Module, DataDescription, Linkage, FuncId};
 use cranelift_object::ObjectModule;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use wolstn_ir::{BasicBlock, Function as IrFunction, Instr};
+use wolstn_module::ExportKind;
 
 use crate::internal::backend::types::map_type;
-use crate::internal::core::codegen_::StdDecls;
+use crate::internal::core::module_registry::ModuleRegistry;
 
 pub struct FunctionLowerer<'a> {
     module: &'a mut ObjectModule,
-    std_decls: &'a StdDecls,
     string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
-    wolstn_imports: &'a HashSet<String>,
+    module_registry: &'a ModuleRegistry,
+    imports: &'a HashMap<String, Vec<String>>,
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
     prop_names: HashMap<String, String>,
     ident_names: HashMap<String, String>,
-    stdlib_props: HashSet<String>,
+    imported_idents: HashMap<String, String>,
+    extern_funcs: HashMap<String, FuncId>,
     has_terminator: bool,
 }
 
 impl<'a> FunctionLowerer<'a> {
     pub fn new(
         module: &'a mut ObjectModule,
-        std_decls: &'a StdDecls,
         string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
-        wolstn_imports: &'a HashSet<String>,
+        module_registry: &'a ModuleRegistry,
+        imports: &'a HashMap<String, Vec<String>>,
     ) -> Self {
         Self {
             module,
-            std_decls,
             string_literals,
-            wolstn_imports,
+            module_registry,
+            imports,
             blocks: HashMap::new(),
             values: HashMap::new(),
             prop_names: HashMap::new(),
             ident_names: HashMap::new(),
-            stdlib_props: HashSet::new(),
+            imported_idents: HashMap::new(),
+            extern_funcs: HashMap::new(),
             has_terminator: false,
         }
     }
@@ -103,6 +106,14 @@ impl<'a> FunctionLowerer<'a> {
         
         self.ident_names.insert(instr.id.clone(), name.to_string());
         
+        for (module_name, specs) in self.imports.iter() {
+            if specs.contains(&name.to_string()) {
+                self.imported_idents.insert(instr.id.clone(), module_name.clone());
+                tracing::debug!("ident {} is imported from module {}", name, module_name);
+                break;
+            }
+        }
+        
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
         let val = builder.ins().iconst(cl_ty, 0);
@@ -118,15 +129,6 @@ impl<'a> FunctionLowerer<'a> {
             .unwrap_or("");
         
         self.prop_names.insert(instr.id.clone(), prop_name.to_string());
-        
-        if let Some(obj_id) = instr.operands.first() {
-            if let Some(ident_name) = self.ident_names.get(obj_id) {
-                if self.wolstn_imports.contains(ident_name) {
-                    self.stdlib_props.insert(instr.id.clone());
-                    tracing::debug!("prop {} is from wolstn import: {}", instr.id, ident_name);
-                }
-            }
-        }
         
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
@@ -283,7 +285,7 @@ impl<'a> FunctionLowerer<'a> {
                     builder.ins().uextend(types::I64, cmp)
                 }
                 "<=" => {
-                    let cmp = builder.ins().icmp(IntCC::SignedLessThanOrEqual, left, right);
+                    let cmp = builder.ins().icmp(IntCC::SignedLessThan, left, right);
                     builder.ins().uextend(types::I64, cmp)
                 }
                 ">" => {
@@ -319,95 +321,23 @@ impl<'a> FunctionLowerer<'a> {
 
         let callee_id = &instr.operands[0];
         
-        if self.stdlib_props.contains(callee_id) {
-            if let Some(prop_name) = self.prop_names.get(callee_id) {
-                match prop_name.as_str() {
-                    "log" => {
-                        if instr.operands.len() > 1 {
-                            if let Some(console_log_id) = self.std_decls.console_log {
-                                let arg_id = &instr.operands[1];
-                                if let Some(&arg_ptr) = self.values.get(arg_id) {
-                                    let ptr = builder.ins().load(
-                                        types::I64,
-                                        cranelift::prelude::MemFlags::trusted(),
-                                        arg_ptr,
-                                        0,
-                                    );
-                                    let len = builder.ins().load(
-                                        types::I64,
-                                        cranelift::prelude::MemFlags::trusted(),
-                                        arg_ptr,
-                                        8,
-                                    );
-                                    
-                                    let func_ref = self.module.declare_func_in_func(
-                                        console_log_id,
-                                        builder.func,
-                                    );
-                                    
-                                    builder.ins().call(func_ref, &[ptr, len]);
-                                    tracing::debug!("call: wolstn_std_console_log");
-                                }
-                            } else {
-                                tracing::warn!("console.log called but stdlib not available for this target");
-                            }
+        if let Some(ident_id) = self.find_base_ident(callee_id) {
+            if let Some(module_name) = self.imported_idents.get(&ident_id) {
+                if let Some(ident_name) = self.ident_names.get(&ident_id) {
+                    if let Some(prop_name) = self.prop_names.get(callee_id) {
+                        let path = [ident_name.as_str(), prop_name.as_str()];
+                        
+                        if let Some(symbol_name) = self.module_registry.resolve_symbol(module_name, &path) {
+                            tracing::debug!("resolved call {} -> {} from module {}", 
+                                prop_name, symbol_name, module_name);
+                            
+                            self.emit_extern_call(builder, &symbol_name, &instr.operands[1..])?;
+                        } else {
+                            tracing::warn!("could not resolve symbol {}.{} in module {}", 
+                                ident_name, prop_name, module_name);
                         }
-                    }
-                    "error" => {
-                        if instr.operands.len() > 1 {
-                            if let Some(console_error_id) = self.std_decls.console_error {
-                                let arg_id = &instr.operands[1];
-                                if let Some(&arg_ptr) = self.values.get(arg_id) {
-                                    let ptr = builder.ins().load(
-                                        types::I64,
-                                        cranelift::prelude::MemFlags::trusted(),
-                                        arg_ptr,
-                                        0,
-                                    );
-                                    let len = builder.ins().load(
-                                        types::I64,
-                                        cranelift::prelude::MemFlags::trusted(),
-                                        arg_ptr,
-                                        8,
-                                    );
-                                    
-                                    let func_ref = self.module.declare_func_in_func(
-                                        console_error_id,
-                                        builder.func,
-                                    );
-                                    
-                                    builder.ins().call(func_ref, &[ptr, len]);
-                                    tracing::debug!("call: wolstn_std_console_error");
-                                }
-                            }
-                        }
-                    }
-                    "exit" => {
-                        if instr.operands.len() > 1 {
-                            if let Some(process_exit_id) = self.std_decls.process_exit {
-                                let arg_id = &instr.operands[1];
-                                if let Some(&code) = self.values.get(arg_id) {
-                                    let code_i32 = builder.ins().ireduce(types::I32, code);
-                                    
-                                    let func_ref = self.module.declare_func_in_func(
-                                        process_exit_id,
-                                        builder.func,
-                                    );
-                                    
-                                    builder.ins().call(func_ref, &[code_i32]);
-                                    tracing::debug!("call: wolstn_std_process_exit");
-                                }
-                            }
-                        }
-                    }
-                    _ => {
-                        tracing::warn!("unhandled stdlib function: {}", prop_name);
                     }
                 }
-            }
-        } else {
-            if let Some(prop_name) = self.prop_names.get(callee_id) {
-                tracing::debug!("call to {} is NOT from wolstn import, skipping stdlib call", prop_name);
             }
         }
         
@@ -417,6 +347,68 @@ impl<'a> FunctionLowerer<'a> {
         self.values.insert(instr.id.clone(), result);
         
         Ok(())
+    }
+
+    fn find_base_ident(&self, id: &str) -> Option<String> {
+        if let Some(ident_name) = self.ident_names.get(id) {
+            return Some(id.to_string());
+        }
+        
+        for (prop_id, _) in &self.prop_names {
+            if prop_id == id {
+                continue;
+            }
+        }
+        
+        None
+    }
+
+    fn emit_extern_call(&mut self, builder: &mut FunctionBuilder, symbol_name: &str, args: &[String]) -> Result<()> {
+        let func_id = self.get_or_declare_extern_func(symbol_name)?;
+        
+        let mut arg_values = Vec::new();
+        for arg_id in args {
+            if let Some(&arg_ptr) = self.values.get(arg_id) {
+                let ptr = builder.ins().load(
+                    types::I64,
+                    cranelift::prelude::MemFlags::trusted(),
+                    arg_ptr,
+                    0,
+                );
+                let len = builder.ins().load(
+                    types::I64,
+                    cranelift::prelude::MemFlags::trusted(),
+                    arg_ptr,
+                    8,
+                );
+                arg_values.push(ptr);
+                arg_values.push(len);
+            }
+        }
+        
+        let func_ref = self.module.declare_func_in_func(func_id, builder.func);
+        builder.ins().call(func_ref, &arg_values);
+        tracing::debug!("called extern function: {}", symbol_name);
+        
+        Ok(())
+    }
+
+    fn get_or_declare_extern_func(&mut self, symbol_name: &str) -> Result<FuncId> {
+        if let Some(&id) = self.extern_funcs.get(symbol_name) {
+            return Ok(id);
+        }
+
+        let sig = {
+            let mut sig = self.module.make_signature();
+            sig.params.push(cranelift::prelude::AbiParam::new(types::I64));
+            sig.params.push(cranelift::prelude::AbiParam::new(types::I64));
+            sig
+        };
+
+        let id = self.module.declare_function(symbol_name, Linkage::Import, &sig)?;
+        self.extern_funcs.insert(symbol_name.to_string(), id);
+        
+        Ok(id)
     }
 
     fn lower_alloc(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {

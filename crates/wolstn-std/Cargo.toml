@@ -17,5 +17,8 @@ std = []
 wolstn-core = { path = "../wolstn-core" }
 tracing.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+
 [profile.release]
 panic = "abort"

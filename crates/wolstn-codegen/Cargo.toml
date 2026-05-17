@@ -8,6 +8,7 @@ description.workspace = true
 
 [dependencies]
 wolstn-ir = { path = "../wolstn-ir" }
+wolstn-module = { path = "../wolstn-module" }
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

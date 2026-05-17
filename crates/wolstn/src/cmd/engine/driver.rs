@@ -60,6 +60,7 @@ impl Driver {
             target,
             opt_level,
             output_path: Some(output.clone()),
+            std_path: None,
         };
 
         let codegen = Codegen::new(opts);
