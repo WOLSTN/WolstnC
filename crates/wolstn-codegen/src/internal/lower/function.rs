@@ -8,11 +8,11 @@ use std::collections::HashMap;
 use wolstn_ir::{BasicBlock, Function as IrFunction, Instr};
 
 use crate::internal::backend::types::map_type;
-use crate::internal::core::codegen_::RuntimeDecls;
+use crate::internal::core::codegen_::StdDecls;
 
 pub struct FunctionLowerer<'a> {
     module: &'a mut ObjectModule,
-    rt_decls: &'a RuntimeDecls,
+    std_decls: &'a StdDecls,
     string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
@@ -24,12 +24,12 @@ pub struct FunctionLowerer<'a> {
 impl<'a> FunctionLowerer<'a> {
     pub fn new(
         module: &'a mut ObjectModule,
-        rt_decls: &'a RuntimeDecls,
+        std_decls: &'a StdDecls,
         string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
     ) -> Self {
         Self {
             module,
-            rt_decls,
+            std_decls,
             string_literals,
             blocks: HashMap::new(),
             values: HashMap::new(),
@@ -306,33 +306,87 @@ impl<'a> FunctionLowerer<'a> {
         let callee_id = &instr.operands[0];
         
         if let Some(prop_name) = self.prop_names.get(callee_id) {
-            if prop_name == "log" && instr.operands.len() > 1 {
-                if let Some(console_log_id) = self.rt_decls.console_log {
-                    let arg_id = &instr.operands[1];
-                    if let Some(&arg_ptr) = self.values.get(arg_id) {
-                        let ptr = builder.ins().load(
-                            types::I64,
-                            cranelift::prelude::MemFlags::trusted(),
-                            arg_ptr,
-                            0,
-                        );
-                        let len = builder.ins().load(
-                            types::I64,
-                            cranelift::prelude::MemFlags::trusted(),
-                            arg_ptr,
-                            8,
-                        );
-                        
-                        let func_ref = self.module.declare_func_in_func(
-                            console_log_id,
-                            builder.func,
-                        );
-                        
-                        builder.ins().call(func_ref, &[ptr, len]);
-                        tracing::debug!("call: console.log with arg {:?}", arg_ptr);
+            match prop_name.as_str() {
+                "log" => {
+                    if instr.operands.len() > 1 {
+                        if let Some(console_log_id) = self.std_decls.console_log {
+                            let arg_id = &instr.operands[1];
+                            if let Some(&arg_ptr) = self.values.get(arg_id) {
+                                let ptr = builder.ins().load(
+                                    types::I64,
+                                    cranelift::prelude::MemFlags::trusted(),
+                                    arg_ptr,
+                                    0,
+                                );
+                                let len = builder.ins().load(
+                                    types::I64,
+                                    cranelift::prelude::MemFlags::trusted(),
+                                    arg_ptr,
+                                    8,
+                                );
+                                
+                                let func_ref = self.module.declare_func_in_func(
+                                    console_log_id,
+                                    builder.func,
+                                );
+                                
+                                builder.ins().call(func_ref, &[ptr, len]);
+                                tracing::debug!("call: wolstn_std_console_log");
+                            }
+                        } else {
+                            tracing::warn!("console.log called but stdlib not available for this target");
+                        }
                     }
-                } else {
-                    tracing::warn!("console.log called but runtime not available for this target");
+                }
+                "error" => {
+                    if instr.operands.len() > 1 {
+                        if let Some(console_error_id) = self.std_decls.console_error {
+                            let arg_id = &instr.operands[1];
+                            if let Some(&arg_ptr) = self.values.get(arg_id) {
+                                let ptr = builder.ins().load(
+                                    types::I64,
+                                    cranelift::prelude::MemFlags::trusted(),
+                                    arg_ptr,
+                                    0,
+                                );
+                                let len = builder.ins().load(
+                                    types::I64,
+                                    cranelift::prelude::MemFlags::trusted(),
+                                    arg_ptr,
+                                    8,
+                                );
+                                
+                                let func_ref = self.module.declare_func_in_func(
+                                    console_error_id,
+                                    builder.func,
+                                );
+                                
+                                builder.ins().call(func_ref, &[ptr, len]);
+                                tracing::debug!("call: wolstn_std_console_error");
+                            }
+                        }
+                    }
+                }
+                "exit" => {
+                    if instr.operands.len() > 1 {
+                        if let Some(process_exit_id) = self.std_decls.process_exit {
+                            let arg_id = &instr.operands[1];
+                            if let Some(&code) = self.values.get(arg_id) {
+                                let code_i32 = builder.ins().ireduce(types::I32, code);
+                                
+                                let func_ref = self.module.declare_func_in_func(
+                                    process_exit_id,
+                                    builder.func,
+                                );
+                                
+                                builder.ins().call(func_ref, &[code_i32]);
+                                tracing::debug!("call: wolstn_std_process_exit");
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    tracing::warn!("unhandled stdlib function: {}", prop_name);
                 }
             }
         }

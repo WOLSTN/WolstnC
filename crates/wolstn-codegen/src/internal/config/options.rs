@@ -75,6 +75,10 @@ impl Target {
         !self.is_bare_metal()
     }
 
+    pub fn needs_stdlib(&self) -> bool {
+        !self.is_bare_metal()
+    }
+
     pub fn default_object_format(&self) -> ObjectFormat {
         match self {
             Target::X86_64Windows => ObjectFormat::Coff,

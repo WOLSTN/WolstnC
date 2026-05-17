@@ -18,8 +18,10 @@ pub struct Codegen {
 }
 
 #[derive(Clone)]
-pub struct RuntimeDecls {
+pub struct StdDecls {
     pub console_log: Option<cranelift_module::FuncId>,
+    pub console_error: Option<cranelift_module::FuncId>,
+    pub process_exit: Option<cranelift_module::FuncId>,
 }
 
 impl Codegen {
@@ -69,17 +71,21 @@ impl Codegen {
         )?;
         let mut module = ObjectModule::new(builder);
 
-        let rt_decls = if target.needs_runtime() {
-            self.declare_runtime(&mut module)?
+        let std_decls = if target.needs_stdlib() {
+            self.declare_stdlib(&mut module)?
         } else {
-            RuntimeDecls { console_log: None }
+            StdDecls {
+                console_log: None,
+                console_error: None,
+                process_exit: None,
+            }
         };
 
         let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
 
         for func in &program.functions {
             if func.body.is_some() {
-                self.compile_function(&mut module, func, &rt_decls, &mut string_literals)?;
+                self.compile_function(&mut module, func, &std_decls, &mut string_literals)?;
             }
         }
 
@@ -92,22 +98,42 @@ impl Codegen {
         Ok(())
     }
 
-    fn declare_runtime(&self, module: &mut ObjectModule) -> Result<RuntimeDecls> {
-        let sig = {
+    fn declare_stdlib(&self, module: &mut ObjectModule) -> Result<StdDecls> {
+        let console_sig = {
             let mut sig = module.make_signature();
             sig.params.push(AbiParam::new(types::I64));
             sig.params.push(AbiParam::new(types::I64));
             sig
         };
 
+        let exit_sig = {
+            let mut sig = module.make_signature();
+            sig.params.push(AbiParam::new(types::I32));
+            sig
+        };
+
         let console_log = module.declare_function(
-            "wolstn_rt_console_log",
+            "wolstn_std_console_log",
             Linkage::Import,
-            &sig,
+            &console_sig,
         )?;
 
-        Ok(RuntimeDecls {
+        let console_error = module.declare_function(
+            "wolstn_std_console_error",
+            Linkage::Import,
+            &console_sig,
+        )?;
+
+        let process_exit = module.declare_function(
+            "wolstn_std_process_exit",
+            Linkage::Import,
+            &exit_sig,
+        )?;
+
+        Ok(StdDecls {
             console_log: Some(console_log),
+            console_error: Some(console_error),
+            process_exit: Some(process_exit),
         })
     }
 
@@ -115,7 +141,7 @@ impl Codegen {
         &self,
         module: &mut ObjectModule,
         func: &wolstn_ir::Function,
-        rt_decls: &RuntimeDecls,
+        std_decls: &StdDecls,
         string_literals: &mut HashMap<String, cranelift_module::DataId>,
     ) -> Result<()> {
         let sig = create_signature(
@@ -140,7 +166,7 @@ impl Codegen {
             builder.switch_to_block(entry_block);
             builder.seal_block(entry_block);
 
-            FunctionLowerer::new(module, rt_decls, string_literals).lower(&mut builder, func)?;
+            FunctionLowerer::new(module, std_decls, string_literals).lower(&mut builder, func)?;
 
             builder.finalize();
         }

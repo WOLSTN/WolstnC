@@ -6,7 +6,16 @@ license.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[lib]
+crate-type = ["staticlib"]
+
+[features]
+default = ["std"]
+std = []
+
 [dependencies]
 wolstn-core = { path = "../wolstn-core" }
-wolstn-rt = { path = "../wolstn-rt" }
 tracing.workspace = true
+
+[profile.release]
+panic = "abort"
