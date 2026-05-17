@@ -14,6 +14,7 @@ pub struct FunctionLowerer<'a> {
     string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
     module_registry: &'a ModuleRegistry,
     imports: &'a HashMap<String, Vec<String>>,
+    local_funcs: &'a HashMap<String, cranelift_module::FuncId>,
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
     prop_names: HashMap<String, String>,
@@ -30,12 +31,14 @@ impl<'a> FunctionLowerer<'a> {
         string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
         module_registry: &'a ModuleRegistry,
         imports: &'a HashMap<String, Vec<String>>,
+        local_funcs: &'a HashMap<String, cranelift_module::FuncId>,
     ) -> Self {
         Self {
             module,
             string_literals,
             module_registry,
             imports,
+            local_funcs,
             blocks: HashMap::new(),
             values: HashMap::new(),
             prop_names: HashMap::new(),
@@ -342,6 +345,19 @@ impl<'a> FunctionLowerer<'a> {
 
         tracing::debug!("lower_call: base_ident_id={}", base_ident_id);
 
+        if let Some(func_name) = self.ident_names.get(&base_ident_id).cloned() {
+            if let Some(&func_id) = self.local_funcs.get(&func_name) {
+                tracing::info!("resolved local function call: {}", func_name);
+                self.emit_local_call(builder, func_id, &instr.operands[1..])?;
+                
+                let ty = instr.r#type.as_deref().unwrap_or("i64");
+                let cl_ty = map_type(ty).unwrap_or(types::I64);
+                let result = builder.ins().iconst(cl_ty, 0);
+                self.values.insert(instr.id.clone(), result);
+                return Ok(());
+            }
+        }
+
         if let Some(module_name) = self.imported_idents.get(&base_ident_id) {
             if let Some(ident_name) = self.ident_names.get(&base_ident_id).cloned() {
                 let prop_name = self.prop_names.get(callee_id).cloned();
@@ -383,6 +399,18 @@ impl<'a> FunctionLowerer<'a> {
         let result = builder.ins().iconst(cl_ty, 0);
         self.values.insert(instr.id.clone(), result);
 
+        Ok(())
+    }
+
+    fn emit_local_call(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        func_id: cranelift_module::FuncId,
+        _args: &[String],
+    ) -> Result<()> {
+        let func_ref = self.module.declare_func_in_func(func_id, builder.func);
+        builder.ins().call(func_ref, &[]);
+        tracing::debug!("called local function");
         Ok(())
     }
 

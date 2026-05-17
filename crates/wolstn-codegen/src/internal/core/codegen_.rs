@@ -83,10 +83,25 @@ impl Codegen {
         }
 
         let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
+        let mut local_funcs: HashMap<String, cranelift_module::FuncId> = HashMap::new();
 
         for func in &program.functions {
             if func.body.is_some() {
-                self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports)?;
+                let sig = create_signature(
+                    &func.parameters
+                        .iter()
+                        .map(|p| p.r#type.clone().unwrap_or_default())
+                        .collect::<Vec<_>>(),
+                    func.return_type.as_deref(),
+                );
+                let func_id = module.declare_function(&func.name, Linkage::Export, &sig)?;
+                local_funcs.insert(func.name.clone(), func_id);
+            }
+        }
+
+        for func in &program.functions {
+            if func.body.is_some() {
+                self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
             }
         }
 
@@ -125,7 +140,10 @@ impl Codegen {
         string_literals: &mut HashMap<String, cranelift_module::DataId>,
         module_registry: &ModuleRegistry,
         imports: &HashMap<String, Vec<String>>,
+        local_funcs: &HashMap<String, cranelift_module::FuncId>,
     ) -> Result<()> {
+        let func_id = local_funcs.get(&func.name).copied();
+
         let sig = create_signature(
             &func.parameters
                 .iter()
@@ -134,10 +152,8 @@ impl Codegen {
             func.return_type.as_deref(),
         );
 
-        let func_id = module.declare_function(&func.name, Linkage::Export, &sig)?;
-
         let mut ctx = module.make_context();
-        ctx.func = Function::with_name_signature(UserFuncName::user(0, func_id.as_u32()), sig.clone());
+        ctx.func = Function::with_name_signature(UserFuncName::user(0, func_id.unwrap().as_u32()), sig.clone());
 
         {
             let mut builder_context = FunctionBuilderContext::new();
@@ -148,12 +164,12 @@ impl Codegen {
             builder.switch_to_block(entry_block);
             builder.seal_block(entry_block);
 
-            FunctionLowerer::new(module, string_literals, module_registry, imports).lower(&mut builder, func)?;
+            FunctionLowerer::new(module, string_literals, module_registry, imports, local_funcs).lower(&mut builder, func)?;
 
             builder.finalize();
         }
 
-        module.define_function(func_id, &mut ctx)?;
+        module.define_function(func_id.unwrap(), &mut ctx)?;
         module.clear_context(&mut ctx);
 
         info!("compiled function: {}", func.name);
