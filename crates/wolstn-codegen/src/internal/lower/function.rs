@@ -1,8 +1,6 @@
 use anyhow::Result;
-use cranelift::prelude::{
-    types, Block, FunctionBuilder, InstBuilder, IntCC, Value,
-};
-use cranelift_module::{Module, DataDescription, Linkage, FuncId};
+use cranelift::prelude::{types, Block, FunctionBuilder, InstBuilder, IntCC, Value};
+use cranelift_module::{DataDescription, FuncId, Linkage, Module};
 use cranelift_object::ObjectModule;
 use std::collections::HashMap;
 use wolstn_ir::{BasicBlock, Function as IrFunction, Instr};
@@ -19,6 +17,7 @@ pub struct FunctionLowerer<'a> {
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
     prop_names: HashMap<String, String>,
+    prop_base_idents: HashMap<String, String>,
     ident_names: HashMap<String, String>,
     imported_idents: HashMap<String, String>,
     extern_funcs: HashMap<String, FuncId>,
@@ -40,6 +39,7 @@ impl<'a> FunctionLowerer<'a> {
             blocks: HashMap::new(),
             values: HashMap::new(),
             prop_names: HashMap::new(),
+            prop_base_idents: HashMap::new(),
             ident_names: HashMap::new(),
             imported_idents: HashMap::new(),
             extern_funcs: HashMap::new(),
@@ -60,18 +60,18 @@ impl<'a> FunctionLowerer<'a> {
     fn lower_block(&mut self, builder: &mut FunctionBuilder, bb: &BasicBlock) -> Result<()> {
         let block = builder.create_block();
         self.blocks.insert(bb.id, block);
-        
+
         builder.switch_to_block(block);
         builder.seal_block(block);
-        
+
         for instr in &bb.instrs {
             self.lower_instr(builder, instr)?;
         }
-        
+
         if !self.has_terminator {
             builder.ins().return_(&[]);
         }
-        
+
         Ok(())
     }
 
@@ -100,40 +100,43 @@ impl<'a> FunctionLowerer<'a> {
     }
 
     fn lower_ident(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
-        let name = instr.value.as_ref()
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        
+        let name = instr.value.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+
         self.ident_names.insert(instr.id.clone(), name.to_string());
-        
+
         for (module_name, specs) in self.imports.iter() {
             if specs.contains(&name.to_string()) {
-                self.imported_idents.insert(instr.id.clone(), module_name.clone());
+                self.imported_idents
+                    .insert(instr.id.clone(), module_name.clone());
                 tracing::debug!("ident {} is imported from module {}", name, module_name);
                 break;
             }
         }
-        
+
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
         let val = builder.ins().iconst(cl_ty, 0);
-        
+
         self.values.insert(instr.id.clone(), val);
         tracing::debug!("ident: {} -> {:?}", name, val);
         Ok(())
     }
 
     fn lower_prop(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
-        let prop_name = instr.value.as_ref()
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        
-        self.prop_names.insert(instr.id.clone(), prop_name.to_string());
-        
+        let prop_name = instr.value.as_ref().and_then(|v| v.as_str()).unwrap_or("");
+
+        self.prop_names
+            .insert(instr.id.clone(), prop_name.to_string());
+
+        if let Some(base_id) = instr.operands.first() {
+            self.prop_base_idents
+                .insert(instr.id.clone(), base_id.clone());
+        }
+
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
         let val = builder.ins().iconst(cl_ty, 0);
-        
+
         self.values.insert(instr.id.clone(), val);
         tracing::debug!("prop: {} -> {:?}", prop_name, val);
         Ok(())
@@ -169,10 +172,13 @@ impl<'a> FunctionLowerer<'a> {
             if let Some(&cond_val) = self.values.get(&instr.operands[0]) {
                 let then_id: i64 = instr.operands[1].parse()?;
                 let else_id: i64 = instr.operands[2].parse()?;
-                
-                if let (Some(&then_block), Some(&else_block)) = 
-                    (self.blocks.get(&then_id), self.blocks.get(&else_id)) {
-                    builder.ins().brif(cond_val, then_block, &[], else_block, &[]);
+
+                if let (Some(&then_block), Some(&else_block)) =
+                    (self.blocks.get(&then_id), self.blocks.get(&else_id))
+                {
+                    builder
+                        .ins()
+                        .brif(cond_val, then_block, &[], else_block, &[]);
                 }
             }
         }
@@ -182,7 +188,7 @@ impl<'a> FunctionLowerer<'a> {
     fn lower_literal(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
-        
+
         let val = if let Some(v) = &instr.value {
             match v {
                 serde_json::Value::Number(n) => {
@@ -202,29 +208,36 @@ impl<'a> FunctionLowerer<'a> {
                     let global_value = self.module.declare_data_in_func(data_id, builder.func);
                     let ptr = builder.ins().global_value(types::I64, global_value);
                     let len = builder.ins().iconst(types::I64, s.len() as i64);
-                    
-                    let slot = builder.create_sized_stack_slot(
-                        cranelift::prelude::StackSlotData::new(
+
+                    let slot =
+                        builder.create_sized_stack_slot(cranelift::prelude::StackSlotData::new(
                             cranelift::prelude::StackSlotKind::ExplicitSlot,
                             16,
                             0,
-                        ),
-                    );
+                        ));
                     let struct_ptr = builder.ins().stack_addr(types::I64, slot, 0);
-                    builder.ins().store(cranelift::prelude::MemFlags::trusted(), ptr, struct_ptr, 0);
-                    builder.ins().store(cranelift::prelude::MemFlags::trusted(), len, struct_ptr, 8);
-                    
+                    builder.ins().store(
+                        cranelift::prelude::MemFlags::trusted(),
+                        ptr,
+                        struct_ptr,
+                        0,
+                    );
+                    builder.ins().store(
+                        cranelift::prelude::MemFlags::trusted(),
+                        len,
+                        struct_ptr,
+                        8,
+                    );
+
                     struct_ptr
                 }
-                serde_json::Value::Null => {
-                    builder.ins().iconst(cl_ty, 0)
-                }
+                serde_json::Value::Null => builder.ins().iconst(cl_ty, 0),
                 _ => builder.ins().iconst(cl_ty, 0),
             }
         } else {
             builder.ins().iconst(cl_ty, 0)
         };
-        
+
         self.values.insert(instr.id.clone(), val);
         Ok(())
     }
@@ -237,17 +250,17 @@ impl<'a> FunctionLowerer<'a> {
         let mut data = DataDescription::new();
         let bytes = s.as_bytes().to_vec();
         data.define(bytes.into_boxed_slice());
-        
+
         let id = self.module.declare_data(
             &format!("str_{}", self.string_literals.len()),
             Linkage::Local,
             false,
             false,
         )?;
-        
+
         self.module.define_data(id, &data)?;
         self.string_literals.insert(s.to_string(), id);
-        
+
         Ok(id)
     }
 
@@ -255,17 +268,13 @@ impl<'a> FunctionLowerer<'a> {
         if instr.operands.len() < 2 {
             return Ok(());
         }
-        
+
         let left_id = &instr.operands[0];
         let right_id = &instr.operands[1];
-        
-        if let (Some(&left), Some(&right)) = 
-            (self.values.get(left_id), self.values.get(right_id)) {
-            
-            let op = instr.value.as_ref()
-                .and_then(|v| v.as_str())
-                .unwrap_or("+");
-            
+
+        if let (Some(&left), Some(&right)) = (self.values.get(left_id), self.values.get(right_id)) {
+            let op = instr.value.as_ref().and_then(|v| v.as_str()).unwrap_or("+");
+
             let result = match op {
                 "+" => builder.ins().iadd(left, right),
                 "-" => builder.ins().isub(left, right),
@@ -293,24 +302,22 @@ impl<'a> FunctionLowerer<'a> {
                     builder.ins().uextend(types::I64, cmp)
                 }
                 ">=" => {
-                    let cmp = builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, left, right);
+                    let cmp = builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, left, right);
                     builder.ins().uextend(types::I64, cmp)
                 }
-                "&&" => {
-                    builder.ins().band(left, right)
-                }
-                "||" => {
-                    builder.ins().bor(left, right)
-                }
+                "&&" => builder.ins().band(left, right),
+                "||" => builder.ins().bor(left, right),
                 _ => {
                     tracing::warn!("unhandled binary op: {}", op);
                     left
                 }
             };
-            
+
             self.values.insert(instr.id.clone(), result);
         }
-        
+
         Ok(())
     }
 
@@ -320,52 +327,73 @@ impl<'a> FunctionLowerer<'a> {
         }
 
         let callee_id = &instr.operands[0];
-        
-        if let Some(ident_id) = self.find_base_ident(callee_id) {
-            if let Some(module_name) = self.imported_idents.get(&ident_id) {
-                if let Some(ident_name) = self.ident_names.get(&ident_id) {
-                    if let Some(prop_name) = self.prop_names.get(callee_id) {
-                        let path = [ident_name.as_str(), prop_name.as_str()];
-                        
-                        if let Some(symbol_name) = self.module_registry.resolve_symbol(module_name, &path) {
-                            tracing::debug!("resolved call {} -> {} from module {}", 
-                                prop_name, symbol_name, module_name);
-                            
-                            self.emit_extern_call(builder, &symbol_name, &instr.operands[1..])?;
-                        } else {
-                            tracing::warn!("could not resolve symbol {}.{} in module {}", 
-                                ident_name, prop_name, module_name);
-                        }
-                    }
+        tracing::debug!("lower_call: callee_id={}", callee_id);
+
+        let base_ident_id = if self.ident_names.contains_key(callee_id) {
+            callee_id.clone()
+        } else if self.prop_names.contains_key(callee_id) {
+            self.prop_base_idents
+                .get(callee_id)
+                .cloned()
+                .unwrap_or_else(|| callee_id.clone())
+        } else {
+            callee_id.clone()
+        };
+
+        tracing::debug!("lower_call: base_ident_id={}", base_ident_id);
+
+        if let Some(module_name) = self.imported_idents.get(&base_ident_id) {
+            if let Some(ident_name) = self.ident_names.get(&base_ident_id).cloned() {
+                let prop_name = self.prop_names.get(callee_id).cloned();
+
+                let path: Vec<String> = if let Some(p) = prop_name {
+                    vec![ident_name.clone(), p]
+                } else {
+                    vec![ident_name.clone()]
+                };
+
+                tracing::debug!("lower_call: resolving {:?} from {}", path, module_name);
+
+                let path_refs: Vec<&str> = path.iter().map(|s| s.as_str()).collect();
+                if let Some(symbol_name) =
+                    self.module_registry.resolve_symbol(module_name, &path_refs)
+                {
+                    tracing::info!(
+                        "resolved call {} -> {} from module {}",
+                        path.join("."),
+                        symbol_name,
+                        module_name
+                    );
+
+                    self.emit_extern_call(builder, &symbol_name, &instr.operands[1..])?;
+                } else {
+                    tracing::warn!(
+                        "could not resolve symbol {:?} in module {}",
+                        path,
+                        module_name
+                    );
                 }
             }
+        } else {
+            tracing::warn!("no module found for ident_id={}", base_ident_id);
         }
-        
+
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
         let result = builder.ins().iconst(cl_ty, 0);
         self.values.insert(instr.id.clone(), result);
-        
+
         Ok(())
     }
 
-    fn find_base_ident(&self, id: &str) -> Option<String> {
-        if let Some(ident_name) = self.ident_names.get(id) {
-            return Some(id.to_string());
-        }
-        
-        for (prop_id, _) in &self.prop_names {
-            if prop_id == id {
-                continue;
-            }
-        }
-        
-        None
-    }
-
-    fn emit_extern_call(&mut self, builder: &mut FunctionBuilder, symbol_name: &str, args: &[String]) -> Result<()> {
+    fn emit_extern_call(
+        &mut self,
+        builder: &mut FunctionBuilder,
+        symbol_name: &str,
+        args: &[String],
+    ) -> Result<()> {
         let func_id = self.get_or_declare_extern_func(symbol_name)?;
-        
+
         let mut arg_values = Vec::new();
         for arg_id in args {
             if let Some(&arg_ptr) = self.values.get(arg_id) {
@@ -385,11 +413,11 @@ impl<'a> FunctionLowerer<'a> {
                 arg_values.push(len);
             }
         }
-        
+
         let func_ref = self.module.declare_func_in_func(func_id, builder.func);
         builder.ins().call(func_ref, &arg_values);
         tracing::debug!("called extern function: {}", symbol_name);
-        
+
         Ok(())
     }
 
@@ -400,32 +428,34 @@ impl<'a> FunctionLowerer<'a> {
 
         let sig = {
             let mut sig = self.module.make_signature();
-            sig.params.push(cranelift::prelude::AbiParam::new(types::I64));
-            sig.params.push(cranelift::prelude::AbiParam::new(types::I64));
+            sig.params
+                .push(cranelift::prelude::AbiParam::new(types::I64));
+            sig.params
+                .push(cranelift::prelude::AbiParam::new(types::I64));
             sig
         };
 
-        let id = self.module.declare_function(symbol_name, Linkage::Import, &sig)?;
+        let id = self
+            .module
+            .declare_function(symbol_name, Linkage::Import, &sig)?;
         self.extern_funcs.insert(symbol_name.to_string(), id);
-        
+
         Ok(id)
     }
 
     fn lower_alloc(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
-        
-        let slot = builder.create_sized_stack_slot(
-            cranelift::prelude::StackSlotData::new(
-                cranelift::prelude::StackSlotKind::ExplicitSlot,
-                cl_ty.bytes(),
-                0,
-            ),
-        );
-        
+
+        let slot = builder.create_sized_stack_slot(cranelift::prelude::StackSlotData::new(
+            cranelift::prelude::StackSlotKind::ExplicitSlot,
+            cl_ty.bytes(),
+            0,
+        ));
+
         let ptr = builder.ins().stack_addr(types::I64, slot, 0);
         self.values.insert(instr.id.clone(), ptr);
-        
+
         Ok(())
     }
 
@@ -433,20 +463,16 @@ impl<'a> FunctionLowerer<'a> {
         if instr.operands.len() < 2 {
             return Ok(());
         }
-        
+
         let ptr_id = &instr.operands[0];
         let val_id = &instr.operands[1];
-        
-        if let (Some(&ptr), Some(&val)) = 
-            (self.values.get(ptr_id), self.values.get(val_id)) {
-            builder.ins().store(
-                cranelift::prelude::MemFlags::trusted(),
-                val,
-                ptr,
-                0,
-            );
+
+        if let (Some(&ptr), Some(&val)) = (self.values.get(ptr_id), self.values.get(val_id)) {
+            builder
+                .ins()
+                .store(cranelift::prelude::MemFlags::trusted(), val, ptr, 0);
         }
-        
+
         Ok(())
     }
 
