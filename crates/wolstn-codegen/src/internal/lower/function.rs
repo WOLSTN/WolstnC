@@ -2,22 +2,39 @@ use anyhow::Result;
 use cranelift::prelude::{
     types, Block, FunctionBuilder, InstBuilder, IntCC, Value,
 };
+use cranelift_module::{Module, DataDescription, Linkage};
+use cranelift_object::ObjectModule;
 use std::collections::HashMap;
 use wolstn_ir::{BasicBlock, Function as IrFunction, Instr};
 
 use crate::internal::backend::types::map_type;
+use crate::internal::core::codegen_::RuntimeDecls;
 
-pub struct FunctionLowerer {
+pub struct FunctionLowerer<'a> {
+    module: &'a mut ObjectModule,
+    rt_decls: &'a RuntimeDecls,
+    string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
     blocks: HashMap<i64, Block>,
     values: HashMap<String, Value>,
+    prop_names: HashMap<String, String>,
+    ident_names: HashMap<String, String>,
     has_terminator: bool,
 }
 
-impl FunctionLowerer {
-    pub fn new() -> Self {
+impl<'a> FunctionLowerer<'a> {
+    pub fn new(
+        module: &'a mut ObjectModule,
+        rt_decls: &'a RuntimeDecls,
+        string_literals: &'a mut HashMap<String, cranelift_module::DataId>,
+    ) -> Self {
         Self {
+            module,
+            rt_decls,
+            string_literals,
             blocks: HashMap::new(),
             values: HashMap::new(),
+            prop_names: HashMap::new(),
+            ident_names: HashMap::new(),
             has_terminator: false,
         }
     }
@@ -75,20 +92,34 @@ impl FunctionLowerer {
     }
 
     fn lower_ident(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
+        let name = instr.value.as_ref()
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        
+        self.ident_names.insert(instr.id.clone(), name.to_string());
+        
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
-        let placeholder = builder.ins().iconst(cl_ty, 0);
-        self.values.insert(instr.id.clone(), placeholder);
-        tracing::debug!("ident: {} -> placeholder", instr.value.as_ref().and_then(|v| v.as_str()).unwrap_or("?"));
+        let val = builder.ins().iconst(cl_ty, 0);
+        
+        self.values.insert(instr.id.clone(), val);
+        tracing::debug!("ident: {} -> {:?}", name, val);
         Ok(())
     }
 
     fn lower_prop(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
+        let prop_name = instr.value.as_ref()
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        
+        self.prop_names.insert(instr.id.clone(), prop_name.to_string());
+        
         let ty = instr.r#type.as_deref().unwrap_or("i64");
         let cl_ty = map_type(ty).unwrap_or(types::I64);
-        let placeholder = builder.ins().iconst(cl_ty, 0);
-        self.values.insert(instr.id.clone(), placeholder);
-        tracing::debug!("prop: {:?} -> placeholder", instr.value);
+        let val = builder.ins().iconst(cl_ty, 0);
+        
+        self.values.insert(instr.id.clone(), val);
+        tracing::debug!("prop: {} -> {:?}", prop_name, val);
         Ok(())
     }
 
@@ -151,7 +182,23 @@ impl FunctionLowerer {
                     builder.ins().iconst(types::I8, if *b { 1 } else { 0 })
                 }
                 serde_json::Value::String(s) => {
-                    builder.ins().iconst(cl_ty, s.len() as i64)
+                    let data_id = self.get_or_create_string_literal(s)?;
+                    let global_value = self.module.declare_data_in_func(data_id, builder.func);
+                    let ptr = builder.ins().global_value(types::I64, global_value);
+                    let len = builder.ins().iconst(types::I64, s.len() as i64);
+                    
+                    let slot = builder.create_sized_stack_slot(
+                        cranelift::prelude::StackSlotData::new(
+                            cranelift::prelude::StackSlotKind::ExplicitSlot,
+                            16,
+                            0,
+                        ),
+                    );
+                    let struct_ptr = builder.ins().stack_addr(types::I64, slot, 0);
+                    builder.ins().store(cranelift::prelude::MemFlags::trusted(), ptr, struct_ptr, 0);
+                    builder.ins().store(cranelift::prelude::MemFlags::trusted(), len, struct_ptr, 8);
+                    
+                    struct_ptr
                 }
                 serde_json::Value::Null => {
                     builder.ins().iconst(cl_ty, 0)
@@ -164,6 +211,28 @@ impl FunctionLowerer {
         
         self.values.insert(instr.id.clone(), val);
         Ok(())
+    }
+
+    fn get_or_create_string_literal(&mut self, s: &str) -> Result<cranelift_module::DataId> {
+        if let Some(&id) = self.string_literals.get(s) {
+            return Ok(id);
+        }
+
+        let mut data = DataDescription::new();
+        let bytes = s.as_bytes().to_vec();
+        data.define(bytes.into_boxed_slice());
+        
+        let id = self.module.declare_data(
+            &format!("str_{}", self.string_literals.len()),
+            Linkage::Local,
+            false,
+            false,
+        )?;
+        
+        self.module.define_data(id, &data)?;
+        self.string_literals.insert(s.to_string(), id);
+        
+        Ok(id)
     }
 
     fn lower_binary(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
@@ -229,7 +298,46 @@ impl FunctionLowerer {
         Ok(())
     }
 
-    fn lower_call(&mut self, _builder: &mut FunctionBuilder, _instr: &Instr) -> Result<()> {
+    fn lower_call(&mut self, builder: &mut FunctionBuilder, instr: &Instr) -> Result<()> {
+        if instr.operands.is_empty() {
+            return Ok(());
+        }
+
+        let callee_id = &instr.operands[0];
+        
+        if let Some(prop_name) = self.prop_names.get(callee_id) {
+            if prop_name == "log" && instr.operands.len() > 1 {
+                let arg_id = &instr.operands[1];
+                if let Some(&arg_ptr) = self.values.get(arg_id) {
+                    let ptr = builder.ins().load(
+                        types::I64,
+                        cranelift::prelude::MemFlags::trusted(),
+                        arg_ptr,
+                        0,
+                    );
+                    let len = builder.ins().load(
+                        types::I64,
+                        cranelift::prelude::MemFlags::trusted(),
+                        arg_ptr,
+                        8,
+                    );
+                    
+                    let func_ref = self.module.declare_func_in_func(
+                        self.rt_decls.console_log,
+                        builder.func,
+                    );
+                    
+                    builder.ins().call(func_ref, &[ptr, len]);
+                    tracing::debug!("call: console.log with arg {:?}", arg_ptr);
+                }
+            }
+        }
+        
+        let ty = instr.r#type.as_deref().unwrap_or("i64");
+        let cl_ty = map_type(ty).unwrap_or(types::I64);
+        let result = builder.ins().iconst(cl_ty, 0);
+        self.values.insert(instr.id.clone(), result);
+        
         Ok(())
     }
 

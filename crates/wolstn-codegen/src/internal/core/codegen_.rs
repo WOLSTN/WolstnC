@@ -1,7 +1,7 @@
 use anyhow::Result;
 use cranelift::codegen::ir::{Function, UserFuncName};
 use cranelift::prelude::*;
-use cranelift_module::Module;
+use cranelift_module::{Module, Linkage};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 use std::fs;
 use std::path::Path;
@@ -15,6 +15,11 @@ use crate::internal::lower::function::FunctionLowerer;
 
 pub struct Codegen {
     options: CodegenOptions,
+}
+
+#[derive(Clone)]
+pub struct RuntimeDecls {
+    pub console_log: cranelift_module::FuncId,
 }
 
 impl Codegen {
@@ -43,24 +48,48 @@ impl Codegen {
         )?;
         let mut module = ObjectModule::new(builder);
 
+        let rt_decls = self.declare_runtime(&mut module)?;
+
+        let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
+        
         for func in &program.functions {
             if func.body.is_some() {
-                self.compile_function(&mut module, func)?;
+                self.compile_function(&mut module, func, &rt_decls, &mut string_literals)?;
             }
         }
 
         let object = module.finish();
         let bytes = object.emit()?;
+        
         fs::write(output_path, &bytes)?;
         
         info!("codegen: wrote object file to {}", output_path.display());
         Ok(())
     }
 
+    fn declare_runtime(&self, module: &mut ObjectModule) -> Result<RuntimeDecls> {
+        let sig = {
+            let mut sig = module.make_signature();
+            sig.params.push(AbiParam::new(types::I64));
+            sig.params.push(AbiParam::new(types::I64));
+            sig
+        };
+
+        let console_log = module.declare_function(
+            "wolstn_rt_console_log",
+            Linkage::Import,
+            &sig,
+        )?;
+
+        Ok(RuntimeDecls { console_log })
+    }
+
     fn compile_function(
         &self,
         module: &mut ObjectModule,
         func: &wolstn_ir::Function,
+        rt_decls: &RuntimeDecls,
+        string_literals: &mut HashMap<String, cranelift_module::DataId>,
     ) -> Result<()> {
         let sig = create_signature(
             &func.parameters.iter().map(|p| p.r#type.clone().unwrap_or_default()).collect::<Vec<_>>(),
@@ -69,7 +98,7 @@ impl Codegen {
 
         let func_id = module.declare_function(
             &func.name,
-            cranelift_module::Linkage::Export,
+            Linkage::Export,
             &sig,
         )?;
 
@@ -88,7 +117,8 @@ impl Codegen {
             builder.switch_to_block(entry_block);
             builder.seal_block(entry_block);
 
-            FunctionLowerer::new().lower(&mut builder, func)?;
+            FunctionLowerer::new(module, rt_decls, string_literals)
+                .lower(&mut builder, func)?;
 
             builder.finalize();
         }
@@ -100,3 +130,5 @@ impl Codegen {
         Ok(())
     }
 }
+
+use std::collections::HashMap;
