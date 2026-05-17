@@ -6,5 +6,8 @@ license.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[lib]
+crate-type = ["staticlib"]
+
 [dependencies]
 tracing.workspace = true
