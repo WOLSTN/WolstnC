@@ -11,3 +11,9 @@ wolstn-ir = { path = "../wolstn-ir" }
 anyhow.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+serde_json.workspace = true
+cranelift.workspace = true
+cranelift-module.workspace = true
+cranelift-object.workspace = true
+cranelift-native.workspace = true
+target-lexicon.workspace = true

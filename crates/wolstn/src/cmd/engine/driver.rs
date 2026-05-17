@@ -1,4 +1,5 @@
 use anyhow::Result;
+use std::path::PathBuf;
 use tracing::info;
 use wolstn_codegen::{Codegen, CodegenOptions};
 use wolstn_ir::Program;
@@ -36,12 +37,19 @@ impl Driver {
             program.functions.len()
         );
 
+        let output = self.args.output.clone().unwrap_or_else(|| {
+            let stem = input.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("output");
+            PathBuf::from(format!("{}.o", stem))
+        });
+
         let opts = CodegenOptions {
-            output_path: self.args.output.clone(),
+            output_path: Some(output.clone()),
             ..Default::default()
         };
         let codegen = Codegen::new(opts);
-        codegen.generate(&program)?;
+        codegen.compile(&program, &output)?;
 
         info!("done");
         Ok(())

@@ -23,3 +23,8 @@ anyhow = "1"
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+cranelift = "0.123"
+cranelift-module = "0.123"
+cranelift-object = "0.123"
+cranelift-native = "0.123"
+target-lexicon = "0.13"
