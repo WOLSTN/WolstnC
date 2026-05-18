@@ -20,5 +20,8 @@ tracing.workspace = true
 [build-dependencies]
 serde_json.workspace = true
 
+[profile.dev]
+panic = "abort"
+
 [profile.release]
 panic = "abort"
