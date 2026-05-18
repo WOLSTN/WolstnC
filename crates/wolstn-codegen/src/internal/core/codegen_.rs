@@ -85,26 +85,61 @@ impl Codegen {
         let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
         let mut local_funcs: HashMap<String, cranelift_module::FuncId> = HashMap::new();
 
+        let has_toplevel = program.functions.iter().any(|f| f.name == "__wolstn_toplevel" && f.body.is_some());
+        let has_user_main = program.functions.iter().any(|f| f.name == "__wolstn_user_main" && f.body.is_some());
+
         for func in &program.functions {
-            if func.body.is_some() {
-                let sig = create_signature(
-                    &func.parameters
-                        .iter()
-                        .map(|p| p.r#type.clone().unwrap_or_default())
-                        .collect::<Vec<_>>(),
-                    func.return_type.as_deref(),
-                );
-                let func_id = module.declare_function(&func.name, Linkage::Export, &sig)?;
-                local_funcs.insert(func.name.clone(), func_id);
+            if func.body.is_none() {
+                continue;
             }
+
+            if self.options.main_no_wtl && has_user_main {
+                if func.name == "__wolstn_toplevel" || func.name == "main" {
+                    continue;
+                }
+                if func.name == "__wolstn_user_main" {
+                    let sig = create_signature(
+                        &func.parameters
+                            .iter()
+                            .map(|p| p.r#type.clone().unwrap_or_default())
+                            .collect::<Vec<_>>(),
+                        func.return_type.as_deref(),
+                    );
+                    let func_id = module.declare_function("main", Linkage::Export, &sig)?;
+                    local_funcs.insert("main".to_string(), func_id);
+                    continue;
+                }
+            }
+
+            let sig = create_signature(
+                &func.parameters
+                    .iter()
+                    .map(|p| p.r#type.clone().unwrap_or_default())
+                    .collect::<Vec<_>>(),
+                func.return_type.as_deref(),
+            );
+            let func_id = module.declare_function(&func.name, Linkage::Export, &sig)?;
+            local_funcs.insert(func.name.clone(), func_id);
         }
 
-        let has_toplevel = local_funcs.contains_key("__wolstn_toplevel");
-
         for func in &program.functions {
-            if func.body.is_some() {
-                self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
+            if func.body.is_none() {
+                continue;
             }
+
+            if self.options.main_no_wtl && has_user_main {
+                if func.name == "__wolstn_toplevel" || func.name == "main" {
+                    continue;
+                }
+                if func.name == "__wolstn_user_main" {
+                    let mut renamed_func = func.clone();
+                    renamed_func.name = "main".to_string();
+                    self.compile_function(&mut module, &renamed_func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
+                    continue;
+                }
+            }
+
+            self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
         }
 
         let object = module.finish();

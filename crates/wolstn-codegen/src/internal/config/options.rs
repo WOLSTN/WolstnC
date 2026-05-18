@@ -8,6 +8,7 @@ pub struct CodegenOptions {
     pub opt_level: OptLevel,
     pub output_path: Option<PathBuf>,
     pub std_path: Option<PathBuf>,
+    pub main_no_wtl: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

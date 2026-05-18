@@ -61,6 +61,7 @@ impl Driver {
             opt_level,
             output_path: Some(output.clone()),
             std_path: None,
+            main_no_wtl: self.args.main_no_wtl,
         };
 
         let codegen = Codegen::new(opts);

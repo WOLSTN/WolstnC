@@ -23,6 +23,9 @@ pub struct Args {
 
     #[arg(long, help = "List available targets")]
     pub list_targets: bool,
+
+    #[arg(long, help = "Use main as entry point, ignore __wolstn_toplevel")]
+    pub main_no_wtl: bool,
 }
 
 impl Args {
