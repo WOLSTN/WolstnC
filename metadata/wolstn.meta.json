@@ -1,0 +1,57 @@
+{
+  "exports": {
+    "console": {
+      "members": {
+        "error": {
+          "params": [
+            {
+              "name": "data",
+              "type": "pointer"
+            },
+            {
+              "name": "len",
+              "type": "u64"
+            }
+          ],
+          "return_type": "void",
+          "symbol": "wolstn_std_console_error",
+          "type": "function"
+        },
+        "log": {
+          "params": [
+            {
+              "name": "data",
+              "type": "pointer"
+            },
+            {
+              "name": "len",
+              "type": "u64"
+            }
+          ],
+          "return_type": "void",
+          "symbol": "wolstn_std_console_log",
+          "type": "function"
+        }
+      },
+      "type": "object"
+    },
+    "process": {
+      "members": {
+        "exit": {
+          "params": [
+            {
+              "name": "code",
+              "type": "i32"
+            }
+          ],
+          "return_type": "void",
+          "symbol": "wolstn_std_process_exit",
+          "type": "function"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "name": "wolstn",
+  "version": "0.1.0"
+}
