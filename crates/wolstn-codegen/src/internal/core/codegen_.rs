@@ -99,6 +99,8 @@ impl Codegen {
             }
         }
 
+        let has_toplevel = local_funcs.contains_key("__wolstn_toplevel");
+
         for func in &program.functions {
             if func.body.is_some() {
                 self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
@@ -169,7 +171,13 @@ impl Codegen {
             builder.finalize();
         }
 
-        module.define_function(func_id.unwrap(), &mut ctx)?;
+        match module.define_function(func_id.unwrap(), &mut ctx) {
+            Ok(()) => {}
+            Err(e) => {
+                tracing::error!("failed to define function {}: {:?}", func.name, e);
+                return Err(anyhow::anyhow!("Compilation error: {:?}", e));
+            }
+        }
         module.clear_context(&mut ctx);
 
         info!("compiled function: {}", func.name);
