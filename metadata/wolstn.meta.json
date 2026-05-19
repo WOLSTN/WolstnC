@@ -50,6 +50,164 @@
         }
       },
       "type": "object"
+    },
+    "Math": {
+      "members": {
+        "random": {
+          "params": [],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_random",
+          "type": "function"
+        },
+        "randomInt": {
+          "params": [
+            {
+              "name": "min",
+              "type": "i64"
+            },
+            {
+              "name": "max",
+              "type": "i64"
+            }
+          ],
+          "return_type": "i64",
+          "symbol": "wolstn_std_math_random_int",
+          "type": "function"
+        },
+        "floor": {
+          "params": [
+            {
+              "name": "x",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_floor",
+          "type": "function"
+        },
+        "ceil": {
+          "params": [
+            {
+              "name": "x",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_ceil",
+          "type": "function"
+        },
+        "round": {
+          "params": [
+            {
+              "name": "x",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_round",
+          "type": "function"
+        },
+        "abs": {
+          "params": [
+            {
+              "name": "x",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_abs",
+          "type": "function"
+        },
+        "min": {
+          "params": [
+            {
+              "name": "a",
+              "type": "f64"
+            },
+            {
+              "name": "b",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_min",
+          "type": "function"
+        },
+        "max": {
+          "params": [
+            {
+              "name": "a",
+              "type": "f64"
+            },
+            {
+              "name": "b",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_max",
+          "type": "function"
+        },
+        "pow": {
+          "params": [
+            {
+              "name": "base",
+              "type": "f64"
+            },
+            {
+              "name": "exp",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_pow",
+          "type": "function"
+        },
+        "sqrt": {
+          "params": [
+            {
+              "name": "x",
+              "type": "f64"
+            }
+          ],
+          "return_type": "f64",
+          "symbol": "wolstn_std_math_sqrt",
+          "type": "function"
+        }
+      },
+      "type": "object"
+    },
+    "Stdio": {
+      "members": {
+        "readLine": {
+          "params": [],
+          "return_type": "pointer",
+          "symbol": "wolstn_std_stdio_read_line",
+          "type": "function"
+        },
+        "readNumber": {
+          "params": [],
+          "return_type": "f64",
+          "symbol": "wolstn_std_stdio_read_number",
+          "type": "function"
+        },
+        "write": {
+          "params": [
+            {
+              "name": "data",
+              "type": "pointer"
+            },
+            {
+              "name": "len",
+              "type": "u64"
+            }
+          ],
+          "return_type": "void",
+          "symbol": "wolstn_std_stdio_write",
+          "type": "function"
+        }
+      },
+      "type": "object"
     }
   },
   "name": "wolstn",

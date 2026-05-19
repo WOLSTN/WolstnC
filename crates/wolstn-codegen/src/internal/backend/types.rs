@@ -3,14 +3,14 @@ use cranelift::codegen::isa::CallConv;
 
 pub fn map_type(ir_type: &str) -> Option<Type> {
     match ir_type {
-        "i32" | "number" => Some(types::I64),
+        "i32" | "number" | "literal" => Some(types::F64),
         "i64" => Some(types::I64),
         "f32" => Some(types::F32),
         "f64" => Some(types::F64),
         "bool" | "boolean" => Some(types::I8),
         "string" => Some(types::I64),
         "void" | "undefined" | "null" | "" => None,
-        _ => Some(types::I64),
+        _ => Some(types::F64),
     }
 }
 

@@ -82,6 +82,10 @@ impl Codegen {
             }
         }
 
+        let types: HashMap<String, String> = program.types.iter()
+            .map(|t| (t.id.clone(), t.kind.clone()))
+            .collect();
+
         let mut string_literals: HashMap<String, cranelift_module::DataId> = HashMap::new();
         let mut local_funcs: HashMap<String, cranelift_module::FuncId> = HashMap::new();
 
@@ -134,12 +138,12 @@ impl Codegen {
                 if func.name == "__wolstn_user_main" {
                     let mut renamed_func = func.clone();
                     renamed_func.name = "main".to_string();
-                    self.compile_function(&mut module, &renamed_func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
+                    self.compile_function(&mut module, &renamed_func, &mut string_literals, &module_registry, &imports, &local_funcs, &types)?;
                     continue;
                 }
             }
 
-            self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs)?;
+            self.compile_function(&mut module, func, &mut string_literals, &module_registry, &imports, &local_funcs, &types)?;
         }
 
         let object = module.finish();
@@ -178,6 +182,7 @@ impl Codegen {
         module_registry: &ModuleRegistry,
         imports: &HashMap<String, Vec<String>>,
         local_funcs: &HashMap<String, cranelift_module::FuncId>,
+        types: &HashMap<String, String>,
     ) -> Result<()> {
         let func_id = local_funcs.get(&func.name).copied();
 
@@ -201,7 +206,7 @@ impl Codegen {
             builder.switch_to_block(entry_block);
             builder.seal_block(entry_block);
 
-            FunctionLowerer::new(module, string_literals, module_registry, imports, local_funcs).lower(&mut builder, func)?;
+            FunctionLowerer::new(module, string_literals, module_registry, imports, local_funcs, types).lower(&mut builder, func)?;
 
             builder.finalize();
         }

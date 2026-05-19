@@ -44,9 +44,17 @@ pub mod fs;
 pub mod path;
 pub mod buffer;
 pub mod process;
+pub mod array;
+pub mod json;
+pub mod error;
+pub mod math;
+pub mod stdio;
 
 pub use console::Console;
 pub use buffer::Buffer;
+pub use array::Array;
+pub use math::Math;
+pub use stdio::Stdio;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

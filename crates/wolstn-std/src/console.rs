@@ -85,3 +85,51 @@ pub extern "C" fn wolstn_std_console_error(data: *const u8, len: u64) {
         wolstn_rt_console_error(data, len);
     }
 }
+
+#[no_mangle]
+pub extern "C" fn wolstn_std_console_log_num(value: f64) {
+    #[cfg(feature = "std")]
+    {
+        println!("{}", value);
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        let mut buf = [0u8; 32];
+        let s = format_f64_no_std(value, &mut buf);
+        unsafe {
+            wolstn_rt_console_log(s.as_ptr(), s.len() as u64);
+        }
+    }
+}
+
+#[cfg(not(feature = "std"))]
+fn format_f64_no_std(value: f64, buf: &mut [u8; 32]) -> &str {
+    let mut i = 0;
+    if value < 0.0 {
+        buf[i] = b'-';
+        i += 1;
+    }
+    let mut v = value.abs();
+    let int_part = v as u64;
+    
+    if int_part == 0 {
+        buf[i] = b'0';
+        i += 1;
+    } else {
+        let mut digits = [0u8; 20];
+        let mut d = 0;
+        let mut n = int_part;
+        while n > 0 {
+            digits[d] = (n % 10) as u8 + b'0';
+            n /= 10;
+            d += 1;
+        }
+        for j in (0..d).rev() {
+            buf[i] = digits[j];
+            i += 1;
+        }
+    }
+    
+    buf[i] = b'\0';
+    core::str::from_utf8_unchecked(&buf[..i])
+}
