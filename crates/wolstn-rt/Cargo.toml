@@ -9,5 +9,11 @@ description.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = ["std", "gc"]
+std = []
+gc = []
+bare-metal = []
+
 [dependencies]
 tracing.workspace = true

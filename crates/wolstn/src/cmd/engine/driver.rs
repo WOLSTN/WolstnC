@@ -56,11 +56,21 @@ impl Driver {
         info!("target: {}", target);
         info!("optimization: {:?}", opt_level);
 
+        let std_path = std::env::var("WOLSTN_STD_PATH").ok().map(PathBuf::from).unwrap_or_else(|| {
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| PathBuf::from("."));
+            let path = exe_dir.join("metadata");
+            info!("std_path: {:?}", path);
+            path
+        });
+
         let opts = CodegenOptions {
             target,
             opt_level,
             output_path: Some(output.clone()),
-            std_path: None,
+            std_path: Some(std_path),
             main_no_wtl: self.args.main_no_wtl,
         };
 

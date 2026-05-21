@@ -1,16 +1,18 @@
-use std::alloc::{GlobalAlloc, Layout, System};
+use crate::rt::gc;
+use std::io::{self, Write};
 
-pub struct WolstnAlloc;
-
-unsafe impl GlobalAlloc for WolstnAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        System.alloc(layout)
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        System.dealloc(ptr, layout)
-    }
+#[no_mangle]
+pub unsafe extern "C" fn wolstn_rt_alloc(size: u64) -> *mut u8 {
+    gc::alloc(size as usize)
 }
 
-#[global_allocator]
-pub static ALLOCATOR: WolstnAlloc = WolstnAlloc;
+#[no_mangle]
+pub unsafe extern "C" fn wolstn_rt_free(ptr: *mut u8) {
+    gc::free(ptr)
+}
+
+#[no_mangle]
+pub extern "C" fn wolstn_rt_init() {
+    gc::init();
+    let _ = io::stdout().flush();
+}

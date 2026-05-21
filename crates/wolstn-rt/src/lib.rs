@@ -23,8 +23,3 @@ pub extern "C" fn wolstn_rt_console_error(data: *const u8, len: u64) {
     let s = String::from_utf8_lossy(slice);
     eprintln!("{}", s);
 }
-
-#[no_mangle]
-pub extern "C" fn wolstn_rt_init() {
-    let _ = io::stdout().flush();
-}

@@ -1,4 +1,5 @@
 use core::ptr;
+use crate::rt::gc;
 
 #[repr(C)]
 pub struct Regex {
@@ -108,7 +109,7 @@ pub extern "C" fn wolstn_rt_regex_match_all(regex: *const Regex, input: *const u
         let pattern = core::slice::from_raw_parts(r.pattern, r.pattern_len as usize);
         let text = core::slice::from_raw_parts(input, input_len as usize);
         
-        let mut matches_vec: alloc::vec::Vec<RegexMatch> = alloc::vec::Vec::new();
+        let mut matches_vec: std::vec::Vec<RegexMatch> = std::vec::Vec::new();
         let mut pos = 0;
         
         while pos < text.len() {
@@ -145,7 +146,7 @@ pub extern "C" fn wolstn_rt_regex_matches_free(matches: *mut RegexMatches) {
     unsafe {
         let m = &mut *matches;
         if !m.matches.is_null() && m.capacity > 0 {
-            let _ = alloc::vec::Vec::from_raw_parts(m.matches, m.count as usize, m.capacity as usize);
+            let _ = std::vec::Vec::from_raw_parts(m.matches, m.count as usize, m.capacity as usize);
         }
     }
 }

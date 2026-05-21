@@ -1,4 +1,7 @@
 pub mod alloc;
+pub mod gc;
+#[cfg(not(feature = "std"))]
+pub mod bare_metal_gc;
 pub mod promise;
 pub mod regex;
 pub mod json;

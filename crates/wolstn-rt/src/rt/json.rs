@@ -1,5 +1,6 @@
 use core::ptr;
 use core::mem::ManuallyDrop;
+use crate::rt::gc;
 
 #[repr(C)]
 pub struct JsonValue {
@@ -213,7 +214,7 @@ unsafe fn parse_json_string(input: &[u8], start: usize) -> Option<(JsonValue, us
     let str_end = pos;
     pos += 1;
     
-    let str_data = alloc::alloc::alloc(alloc::alloc::Layout::array::<u8>(len).ok()?);
+    let str_data = gc::alloc(len);
     if str_data.is_null() {
         return None;
     }
@@ -277,7 +278,7 @@ unsafe fn parse_json_array(input: &[u8], start: usize) -> Option<(JsonValue, usi
     let mut pos = start + 1;
     skip_whitespace(input, &mut pos);
     
-    let mut items: alloc::vec::Vec<JsonValue> = alloc::vec::Vec::new();
+    let mut items: std::vec::Vec<JsonValue> = std::vec::Vec::new();
     
     if pos < input.len() && input[pos] != b']' {
         loop {
@@ -332,7 +333,7 @@ unsafe fn parse_json_object(input: &[u8], start: usize) -> Option<(JsonValue, us
     let mut pos = start + 1;
     skip_whitespace(input, &mut pos);
     
-    let mut entries: alloc::vec::Vec<JsonEntry> = alloc::vec::Vec::new();
+    let mut entries: std::vec::Vec<JsonEntry> = std::vec::Vec::new();
     
     if pos < input.len() && input[pos] != b'}' {
         loop {
@@ -408,13 +409,13 @@ unsafe fn free_json_value(value: JsonValue) {
         JsonKind::String => {
             let s = value.data.str_val;
             if !s.ptr.is_null() && s.capacity > 0 {
-                alloc::alloc::dealloc(s.ptr, alloc::alloc::Layout::array::<u8>(s.capacity as usize).unwrap());
+                gc::free(s.ptr);
             }
         }
         JsonKind::Array => {
             let arr = value.data.array_val;
             if !arr.items.is_null() && arr.capacity > 0 {
-                let items = alloc::vec::Vec::from_raw_parts(arr.items, arr.count as usize, arr.capacity as usize);
+                let items = std::vec::Vec::from_raw_parts(arr.items, arr.count as usize, arr.capacity as usize);
                 for item in items {
                     free_json_value(item);
                 }
@@ -423,10 +424,10 @@ unsafe fn free_json_value(value: JsonValue) {
         JsonKind::Object => {
             let obj = value.data.object_val;
             if !obj.entries.is_null() && obj.capacity > 0 {
-                let entries = alloc::vec::Vec::from_raw_parts(obj.entries, obj.count as usize, obj.capacity as usize);
+                let entries = std::vec::Vec::from_raw_parts(obj.entries, obj.count as usize, obj.capacity as usize);
                 for entry in entries {
                     if !entry.key.is_null() && entry.key_len > 0 {
-                        alloc::alloc::dealloc(entry.key, alloc::alloc::Layout::array::<u8>(entry.key_len as usize).unwrap());
+                        gc::free(entry.key);
                     }
                     free_json_value(entry.value);
                 }
@@ -460,7 +461,7 @@ unsafe fn stringify_json_value(value: &JsonValue, output: &mut [u8]) -> u64 {
             }
         }
         JsonKind::Number => {
-            let num_str = alloc::string::String::new();
+            let num_str = std::string::String::new();
             let _ = num_str;
             if pos + 32 <= output.len() {
                 let s = format_f64(value.data.num_val, &mut output[pos..pos + 32]);

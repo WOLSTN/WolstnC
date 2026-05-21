@@ -1,10 +1,4 @@
-use core::ptr;
-
-#[cfg(not(feature = "std"))]
-extern crate alloc;
-
-#[cfg(not(feature = "std"))]
-use alloc::alloc::{alloc, dealloc, Layout};
+use crate::rt::gc;
 
 #[repr(C)]
 pub struct ArrayIterator {
@@ -16,9 +10,9 @@ pub struct ArrayIterator {
 #[no_mangle]
 pub extern "C" fn wolstn_rt_iter_keys(obj_ptr: *const u8, obj_len: u64) -> *mut ArrayIterator {
     unsafe {
-        let iter = alloc(Layout::new::<ArrayIterator>()) as *mut ArrayIterator;
+        let iter = gc::alloc(core::mem::size_of::<ArrayIterator>()) as *mut ArrayIterator;
         if iter.is_null() {
-            return ptr::null_mut();
+            return core::ptr::null_mut();
         }
         
         (*iter).data_ptr = obj_ptr;
@@ -32,9 +26,9 @@ pub extern "C" fn wolstn_rt_iter_keys(obj_ptr: *const u8, obj_len: u64) -> *mut 
 #[no_mangle]
 pub extern "C" fn wolstn_rt_iter_values(obj_ptr: *const u8, obj_len: u64) -> *mut ArrayIterator {
     unsafe {
-        let iter = alloc(Layout::new::<ArrayIterator>()) as *mut ArrayIterator;
+        let iter = gc::alloc(core::mem::size_of::<ArrayIterator>()) as *mut ArrayIterator;
         if iter.is_null() {
-            return ptr::null_mut();
+            return core::ptr::null_mut();
         }
         
         (*iter).data_ptr = obj_ptr;
@@ -90,6 +84,6 @@ pub extern "C" fn wolstn_rt_iter_free(iter: *mut ArrayIterator) {
     }
     
     unsafe {
-        dealloc(iter as *mut u8, Layout::new::<ArrayIterator>());
+        gc::free(iter as *mut u8);
     }
 }

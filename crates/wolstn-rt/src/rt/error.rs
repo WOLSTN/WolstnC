@@ -1,4 +1,5 @@
 use core::ptr;
+use crate::rt::gc;
 
 #[repr(C)]
 pub struct Error {
@@ -21,7 +22,7 @@ pub extern "C" fn wolstn_rt_error_new(name: *const u8, name_len: u64, message: *
     let error = Box::new(Error {
         name: if !name.is_null() && name_len > 0 {
             unsafe {
-                let buf = alloc::alloc::alloc(alloc::alloc::Layout::array::<u8>(name_len as usize).unwrap());
+                let buf = gc::alloc(name_len as usize);
                 if !buf.is_null() {
                     core::ptr::copy_nonoverlapping(name, buf, name_len as usize);
                 }
@@ -33,7 +34,7 @@ pub extern "C" fn wolstn_rt_error_new(name: *const u8, name_len: u64, message: *
         name_len,
         message: if !message.is_null() && message_len > 0 {
             unsafe {
-                let buf = alloc::alloc::alloc(alloc::alloc::Layout::array::<u8>(message_len as usize).unwrap());
+                let buf = gc::alloc(message_len as usize);
                 if !buf.is_null() {
                     core::ptr::copy_nonoverlapping(message, buf, message_len as usize);
                 }
@@ -58,13 +59,13 @@ pub extern "C" fn wolstn_rt_error_free(error: *mut Error) {
     unsafe {
         let e = Box::from_raw(error);
         if !e.name.is_null() && e.name_len > 0 {
-            alloc::alloc::dealloc(e.name, alloc::alloc::Layout::array::<u8>(e.name_len as usize).unwrap());
+            gc::free(e.name);
         }
         if !e.message.is_null() && e.message_len > 0 {
-            alloc::alloc::dealloc(e.message, alloc::alloc::Layout::array::<u8>(e.message_len as usize).unwrap());
+            gc::free(e.message);
         }
         if !e.stack.is_null() && e.stack_len > 0 {
-            alloc::alloc::dealloc(e.stack, alloc::alloc::Layout::array::<u8>(e.stack_len as usize).unwrap());
+            gc::free(e.stack);
         }
     }
 }
@@ -111,11 +112,11 @@ pub extern "C" fn wolstn_rt_error_set_stack(error: *mut Error, stack: *const u8,
         let e = &mut *error;
         
         if !e.stack.is_null() && e.stack_len > 0 {
-            alloc::alloc::dealloc(e.stack, alloc::alloc::Layout::array::<u8>(e.stack_len as usize).unwrap());
+            gc::free(e.stack);
         }
         
         if !stack.is_null() && stack_len > 0 {
-            let buf = alloc::alloc::alloc(alloc::alloc::Layout::array::<u8>(stack_len as usize).unwrap());
+            let buf = gc::alloc(stack_len as usize);
             if !buf.is_null() {
                 core::ptr::copy_nonoverlapping(stack, buf, stack_len as usize);
                 e.stack = buf;
@@ -244,7 +245,7 @@ pub extern "C" fn wolstn_rt_aggregate_error_new(messages: *const *const u8, mess
             combined_len += len as usize + 2;
         }
         
-        let mut combined = alloc::vec::Vec::with_capacity(combined_len);
+        let mut combined = std::vec::Vec::with_capacity(combined_len);
         let msgs = core::slice::from_raw_parts(messages, count as usize);
         
         for (i, &msg) in msgs.iter().enumerate() {

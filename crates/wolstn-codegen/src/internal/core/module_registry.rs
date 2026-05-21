@@ -25,8 +25,10 @@ impl ModuleRegistry {
             return Ok(self.modules.get(name).unwrap());
         }
 
+        tracing::info!("load_module: searching for module '{}' in {} paths", name, self.search_paths.len());
         for search_path in &self.search_paths {
             let meta_path = search_path.join(format!("{}.meta.json", name));
+            tracing::info!("load_module: checking {:?}", meta_path);
             if meta_path.exists() {
                 let metadata = ModuleMetadata::load(&meta_path)?;
                 tracing::info!("loaded module metadata: {} from {:?}", name, meta_path);
