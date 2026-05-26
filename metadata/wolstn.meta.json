@@ -31,6 +31,12 @@
           "return_type": "void",
           "symbol": "wolstn_std_console_log",
           "type": "function"
+        },
+        "log_end": {
+          "params": [],
+          "return_type": "void",
+          "symbol": "wolstn_std_console_log_end",
+          "type": "function"
         }
       },
       "type": "object"

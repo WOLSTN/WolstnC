@@ -70,6 +70,21 @@ pub extern "C" fn wolstn_std_console_log(data: *const u8, len: u64) {
     #[cfg(not(feature = "std"))]
     unsafe {
         wolstn_rt_console_log(data, len);
+        let newline = b"\n";
+        wolstn_rt_console_log(newline.as_ptr(), 1);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn wolstn_std_console_log_end() {
+    #[cfg(feature = "std")]
+    {
+        println!();
+    }
+    #[cfg(not(feature = "std"))]
+    unsafe {
+        let newline = b"\n";
+        wolstn_rt_console_log(newline.as_ptr(), 1);
     }
 }
 
@@ -98,6 +113,8 @@ pub extern "C" fn wolstn_std_console_log_num(value: f64) {
         let s = format_f64_no_std(value, &mut buf);
         unsafe {
             wolstn_rt_console_log(s.as_ptr(), s.len() as u64);
+            let newline = b"\n";
+            wolstn_rt_console_log(newline.as_ptr(), 1);
         }
     }
 }
