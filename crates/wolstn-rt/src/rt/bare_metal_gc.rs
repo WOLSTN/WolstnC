@@ -1,46 +1,18 @@
-use core::ptr::null_mut;
+use core::ptr;
 
-const GC_HEADER_SIZE: usize = core::mem::size_of::<GCHeader>();
-const MAX_ALLOCATIONS: usize = 4096;
-const MAX_ROOTS: usize = 256;
+pub const MAX_ALLOCATIONS: usize = 1024;
+pub const MAX_ROOTS: usize = 64;
 
 #[repr(C)]
-struct GCHeader {
+pub struct AllocInfo {
+    ptr: *mut u8,
     size: usize,
-    marked: bool,
-    in_use: bool,
-}
-
-impl GCHeader {
-    const fn new() -> Self {
-        Self {
-            size: 0,
-            marked: false,
-            in_use: false,
-        }
-    }
-}
-
-struct AllocInfo {
-    header_ptr: *mut GCHeader,
-    user_ptr: *mut u8,
-    total_size: usize,
-}
-
-impl AllocInfo {
-    const fn new() -> Self {
-        Self {
-            header_ptr: null_mut(),
-            user_ptr: null_mut(),
-            total_size: 0,
-        }
-    }
 }
 
 pub struct SimpleGC {
     heap: *mut u8,
     heap_size: usize,
-    heap_used: usize,
+    heap_offset: usize,
     allocations: [AllocInfo; MAX_ALLOCATIONS],
     alloc_count: usize,
     roots: [*mut u8; MAX_ROOTS],
@@ -48,77 +20,47 @@ pub struct SimpleGC {
 }
 
 impl SimpleGC {
-    pub const fn new(heap_size: usize) -> Self {
-        Self {
-            heap: null_mut(),
+    pub fn new(heap: *mut u8, heap_size: usize) -> Self {
+        SimpleGC {
+            heap,
             heap_size,
-            heap_used: 0,
-            allocations: [AllocInfo::new(); MAX_ALLOCATIONS],
+            heap_offset: 0,
+            allocations: [AllocInfo { ptr: ptr::null_mut(), size: 0 }; MAX_ALLOCATIONS],
             alloc_count: 0,
-            roots: [null_mut(); MAX_ROOTS],
+            roots: [ptr::null_mut(); MAX_ROOTS],
             root_count: 0,
         }
     }
 
-    pub unsafe fn init(&mut self, heap_start: *mut u8) {
-        self.heap = heap_start;
-        self.heap_used = 0;
-        self.alloc_count = 0;
-        self.root_count = 0;
-    }
-
-    pub unsafe fn alloc(&mut self, size: usize) -> *mut u8 {
-        let aligned_size = (size + 7) & !7;
-        let total_size = GC_HEADER_SIZE + aligned_size;
-
-        if self.heap_used + total_size > self.heap_size {
-            self.collect();
+    pub fn alloc(&mut self, size: usize) -> *mut u8 {
+        if self.heap_offset + size > self.heap_size {
+            return ptr::null_mut();
         }
-
-        if self.heap_used + total_size > self.heap_size {
-            return null_mut();
+        
+        if self.alloc_count >= MAX_ALLOCATIONS {
+            return ptr::null_mut();
         }
-
-        let raw = self.heap.add(self.heap_used);
-        self.heap_used += total_size;
-
-        let header = raw as *mut GCHeader;
-        (*header).size = aligned_size;
-        (*header).marked = false;
-        (*header).in_use = true;
-
-        let user_ptr = raw.add(GC_HEADER_SIZE);
-
-        core::ptr::write_bytes(user_ptr, 0, aligned_size);
-
-        if self.alloc_count < MAX_ALLOCATIONS {
-            self.allocations[self.alloc_count] = AllocInfo {
-                header_ptr: header,
-                user_ptr,
-                total_size,
-            };
+        
+        unsafe {
+            let ptr = self.heap.add(self.heap_offset);
+            core::ptr::write_bytes(ptr, 0, size);
+            self.heap_offset += size;
+            self.allocations[self.alloc_count] = AllocInfo { ptr, size };
             self.alloc_count += 1;
-        }
-
-        user_ptr
-    }
-
-    pub unsafe fn free(&mut self, ptr: *mut u8) {
-        if ptr.is_null() {
-            return;
-        }
-        let header = ptr.sub(GC_HEADER_SIZE) as *mut GCHeader;
-        (*header).in_use = false;
-    }
-
-    pub unsafe fn add_root(&mut self, ptr: *mut u8) {
-        if self.root_count < MAX_ROOTS {
-            self.roots[self.root_count] = ptr;
-            self.root_count += 1;
+            ptr
         }
     }
 
-    pub unsafe fn remove_root(&mut self, ptr: *mut u8) {
+    pub fn add_root(&mut self, ptr: *mut u8) -> bool {
+        if self.root_count >= MAX_ROOTS {
+            return false;
+        }
+        self.roots[self.root_count] = ptr;
+        self.root_count += 1;
+        true
+    }
+
+    pub fn remove_root(&mut self, ptr: *mut u8) {
         for i in 0..self.root_count {
             if self.roots[i] == ptr {
                 self.roots[i] = self.roots[self.root_count - 1];
@@ -128,119 +70,201 @@ impl SimpleGC {
         }
     }
 
-    pub unsafe fn collect(&mut self) {
-        self.mark_phase();
-        self.sweep_phase();
-    }
-
-    unsafe fn mark_phase(&mut self) {
+    pub fn collect(&mut self) {
         for i in 0..self.alloc_count {
-            (*self.allocations[i].header_ptr).marked = false;
-        }
-
-        for i in 0..self.root_count {
-            let root = self.roots[i];
-            if !root.is_null() {
-                self.mark_object(root);
-            }
-        }
-
-        self.scan_stack_roots();
-    }
-
-    unsafe fn scan_stack_roots(&mut self) {
-        let stack_top: *mut u8;
-        core::arch::asm!(
-            "mov {}, rsp",
-            out(reg) stack_top,
-            options(nostack, nomem, preserves_flags)
-        );
-
-        let stack_bottom = self.heap;
-        if stack_top.is_null() || stack_bottom.is_null() {
-            return;
-        }
-
-        let top = stack_top as usize;
-        let bottom = stack_bottom as usize;
-
-        let (lo, hi) = if top < bottom { (top, bottom) } else { (bottom, top) };
-
-        if hi - lo > 8 * 1024 * 1024 {
-            return;
-        }
-
-        let mut addr = lo;
-        while addr + 8 <= hi {
-            let potential_ptr = *(addr as *const usize);
-            if potential_ptr > 0x10000 {
-                self.mark_object_if_valid(potential_ptr as *mut u8);
-            }
-            addr += 8;
-        }
-    }
-
-    unsafe fn mark_object(&mut self, ptr: *mut u8) {
-        if ptr.is_null() {
-            return;
-        }
-        let header_ptr = ptr.sub(GC_HEADER_SIZE) as *mut GCHeader;
-        if header_ptr.is_null() {
-            return;
-        }
-        if (*header_ptr).marked || !(*header_ptr).in_use {
-            return;
-        }
-        (*header_ptr).marked = true;
-
-        let obj_size = (*header_ptr).size;
-        let mut offset = 0;
-        while offset + 8 <= obj_size {
-            let potential_ptr = *(ptr.add(offset) as *const usize);
-            if potential_ptr > 0x10000 {
-                self.mark_object_if_valid(potential_ptr as *mut u8);
-            }
-            offset += 8;
-        }
-    }
-
-    unsafe fn mark_object_if_valid(&mut self, ptr: *mut u8) {
-        if ptr.is_null() {
-            return;
-        }
-        let header_ptr = (ptr as usize).checked_sub(GC_HEADER_SIZE);
-        if let Some(hp) = header_ptr {
-            let header = hp as *mut GCHeader;
-            for i in 0..self.alloc_count {
-                if self.allocations[i].header_ptr == header
-                    && (*header).in_use
-                    && !(*header).marked
-                {
-                    self.mark_object(ptr);
-                    return;
+            unsafe {
+                let alloc = &self.allocations[i];
+                let alive = (0..self.root_count).any(|r| {
+                    let root = self.roots[r];
+                    root >= alloc.ptr && root < alloc.ptr.add(alloc.size)
+                });
+                if !alive {
+                    core::ptr::write_bytes(alloc.ptr, 0xDD, alloc.size);
                 }
             }
         }
     }
 
-    unsafe fn sweep_phase(&mut self) {
-        let mut write_idx = 0;
-        for read_idx in 0..self.alloc_count {
-            let header = self.allocations[read_idx].header_ptr;
-            if (*header).marked {
-                (*header).marked = false;
-                if write_idx != read_idx {
-                    self.allocations[write_idx] = AllocInfo {
-                        header_ptr: self.allocations[read_idx].header_ptr,
-                        user_ptr: self.allocations[read_idx].user_ptr,
-                        total_size: self.allocations[read_idx].total_size,
-                    };
-                }
-                write_idx += 1;
-            } else {
-                (*header).in_use = false;
-            }
+    pub fn heap_used(&self) -> usize {
+        self.heap_offset
+    }
+
+    pub fn heap_available(&self) -> usize {
+        self.heap_size - self.heap_offset
+    }
+
+    pub fn alloc_count(&self) -> usize {
+        self.alloc_count
+    }
+
+    pub fn root_count(&self) -> usize {
+        self.root_count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn create_test_gc(size: usize) -> (SimpleGC, Vec<u8>) {
+        let mut heap = vec![0u8; size];
+        let gc = SimpleGC::new(heap.as_mut_ptr(), size);
+        (gc, heap)
+    }
+
+    mod basic_tests {
+        use super::*;
+
+        #[test]
+        fn test_new_gc() {
+            let (gc, _heap) = create_test_gc(1024);
+            assert_eq!(gc.heap_used(), 0);
+            assert_eq!(gc.heap_available(), 1024);
+            assert_eq!(gc.alloc_count(), 0);
+            assert_eq!(gc.root_count(), 0);
         }
-        self.alloc_count = write_idx;
+
+        #[test]
+        fn test_alloc_basic() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr = gc.alloc(64);
+            assert!(!ptr.is_null());
+            assert_eq!(gc.heap_used(), 64);
+            assert_eq!(gc.alloc_count(), 1);
+        }
+
+        #[test]
+        fn test_alloc_multiple() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr1 = gc.alloc(32);
+            let ptr2 = gc.alloc(64);
+            let ptr3 = gc.alloc(128);
+            
+            assert!(!ptr1.is_null());
+            assert!(!ptr2.is_null());
+            assert!(!ptr3.is_null());
+            
+            assert_eq!(gc.heap_used(), 32 + 64 + 128);
+            assert_eq!(gc.alloc_count(), 3);
+        }
+
+        #[test]
+        fn test_alloc_overflow() {
+            let (mut gc, _heap) = create_test_gc(128);
+            let ptr1 = gc.alloc(64);
+            let ptr2 = gc.alloc(64);
+            let ptr3 = gc.alloc(1);
+            
+            assert!(!ptr1.is_null());
+            assert!(!ptr2.is_null());
+            assert!(ptr3.is_null());
+        }
+
+        #[test]
+        fn test_alloc_zero_size() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr = gc.alloc(0);
+            assert!(!ptr.is_null());
+        }
+    }
+
+    mod root_tests {
+        use super::*;
+
+        #[test]
+        fn test_add_root() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr = gc.alloc(64);
+            assert!(gc.add_root(ptr));
+            assert_eq!(gc.root_count(), 1);
+        }
+
+        #[test]
+        fn test_add_multiple_roots() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr1 = gc.alloc(32);
+            let ptr2 = gc.alloc(64);
+            let ptr3 = gc.alloc(128);
+            
+            assert!(gc.add_root(ptr1));
+            assert!(gc.add_root(ptr2));
+            assert!(gc.add_root(ptr3));
+            assert_eq!(gc.root_count(), 3);
+        }
+
+        #[test]
+        fn test_add_root_overflow() {
+            let (mut gc, _heap) = create_test_gc(MAX_ROOTS * 8 + 1024);
+            for i in 0..MAX_ROOTS {
+                let ptr = gc.alloc(8);
+                assert!(gc.add_root(ptr));
+            }
+            let extra_ptr = gc.alloc(8);
+            assert!(!gc.add_root(extra_ptr));
+        }
+
+        #[test]
+        fn test_remove_root() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr = gc.alloc(64);
+            assert!(gc.add_root(ptr));
+            assert_eq!(gc.root_count(), 1);
+            
+            gc.remove_root(ptr);
+            assert_eq!(gc.root_count(), 0);
+        }
+
+        #[test]
+        fn test_remove_nonexistent_root() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            gc.remove_root(ptr::null_mut());
+            assert_eq!(gc.root_count(), 0);
+        }
+    }
+
+    mod collect_tests {
+        use super::*;
+
+        #[test]
+        fn test_collect() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let ptr = gc.alloc(64);
+            gc.add_root(ptr);
+            gc.collect();
+        }
+
+        #[test]
+        fn test_collect_no_roots() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            let _ptr = gc.alloc(64);
+            gc.collect();
+        }
+    }
+
+    mod boundary_tests {
+        use super::*;
+
+        #[test]
+        fn test_max_allocations() {
+            let (mut gc, _heap) = create_test_gc(MAX_ALLOCATIONS * 8 + 1024);
+            for _ in 0..MAX_ALLOCATIONS {
+                let ptr = gc.alloc(8);
+                assert!(!ptr.is_null());
+            }
+            let extra_ptr = gc.alloc(8);
+            assert!(extra_ptr.is_null());
+        }
+
+        #[test]
+        fn test_heap_available() {
+            let (mut gc, _heap) = create_test_gc(1024);
+            assert_eq!(gc.heap_available(), 1024);
+            
+            gc.alloc(256);
+            assert_eq!(gc.heap_available(), 768);
+            
+            gc.alloc(512);
+            assert_eq!(gc.heap_available(), 256);
+        }
     }
 }
